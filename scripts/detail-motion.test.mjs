@@ -19,9 +19,9 @@ class Runner{
 }
 class Observer{constructor(fn){this.fn=fn;this.disconnected=false;observers.push(this)}observe(node){this.node=node}disconnect(){this.disconnected=true}}
 const react={useRef:value=>active.ref(value),useLayoutEffect:(fn,deps)=>active.effect(fn,deps)};
-const module={exports:{}};
-vm.runInNewContext(ts.transpileModule(fs.readFileSync('app/components/detail-motion.tsx','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText,{module,exports:module.exports,require:name=>name==='react'?react:name.includes('jsx-runtime')?{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})}:{easeOut:'ease-out',reducedMotion:()=>reduce},ResizeObserver:Observer,getComputedStyle:node=>node.style,performance:{now:()=>clock},requestAnimationFrame:fn=>{frames.set(++serial,fn);return serial},cancelAnimationFrame:id=>frames.delete(id)});
-const {AutoHeight,SoftChange,ProgressValue}=module.exports;
+const testModule={exports:{}};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('app/components/detail-motion.tsx','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText,{module:testModule,exports:testModule.exports,require:name=>name==='react'?react:name.includes('jsx-runtime')?{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})}:{easeOut:'ease-out',reducedMotion:()=>reduce},ResizeObserver:Observer,getComputedStyle:node=>node.style,performance:{now:()=>clock},requestAnimationFrame:fn=>{frames.set(++serial,fn);return serial},cancelAnimationFrame:id=>frames.delete(id)});
+const {AutoHeight,SoftChange,ProgressValue}=testModule.exports;
 let checks=0;
 {
  const root=new Node();root.inner=new Node(120);const r=new Runner(AutoHeight,root);

@@ -27,7 +27,7 @@ export async function POST(request:Request) {
  }
  const statements=[
   env.DB.prepare('UPDATE auth_challenges SET attempts=attempts+1 WHERE email=? AND expires_at>? AND attempts<5').bind(email,now),
-  env.DB.prepare('INSERT INTO auth_sessions(token_hash,user_id,expires_at) SELECT ?,u.user_id,? FROM auth_users u JOIN auth_challenges c ON c.email=u.email WHERE u.email=? AND u.disabled=0 AND c.code_hash=? AND c.expires_at>? AND c.attempts<=5').bind(tokenHash,expiry,email,hash,now),
+  env.DB.prepare('INSERT INTO auth_sessions(token_hash,user_id,expires_at) SELECT ?,u.user_id,? FROM auth_users u JOIN auth_challenges c ON c.email=u.email WHERE u.email=? AND u.disabled=0 AND c.code_hash=? AND c.expires_at>? AND c.attempts<=5 AND changes()>0').bind(tokenHash,expiry,email,hash,now),
  ];
  if(guestId&&!accountAlreadyEncrypted){
   const account='(SELECT user_id FROM auth_sessions WHERE token_hash=?)',authorized='EXISTS(SELECT 1 FROM auth_sessions WHERE token_hash=?)';

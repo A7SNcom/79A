@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { env } from '@/lib/selfhost-storage';
-import { decryptUserAttachment, decryptUserVault, deleteUserDataKey, encryptUserAttachment, encryptUserVault, isManagedVaultData } from '@/lib/server-encryption';
+import { decryptUserAttachment, decryptUserVault, encryptUserAttachment, encryptUserVault, isManagedVaultData } from '@/lib/server-encryption';
 import { getChatGPTUser } from '../../chatgpt-auth';
 import { reply, validPost } from '../../lib/collaboration';
 
@@ -29,26 +29,44 @@ async function adoptGuestVault(accountId: string) {
   if (!guest) return;
   const data = decryptUserVault<unknown>(guestId, JSON.parse(guest.ciphertext));
   if (!isManagedVaultData(data)) throw new Error('invalid_guest_vault');
-  const accountCiphertext = JSON.stringify(encryptUserVault(accountId, data));
-  await env.DB!.prepare(`INSERT OR IGNORE INTO ${TABLE}(user_id,ciphertext,revision,updated_at) VALUES(?,?,1,?)`).bind(accountId, accountCiphertext, Date.now()).run();
-  const migrated = await env.DB!.prepare(`SELECT 1 AS present FROM ${TABLE} WHERE user_id=?`).bind(accountId).first();
-  if (!migrated) throw new Error('guest_vault_adoption_failed');
+  // Copy and verify all files before making the account vault visible. Keep the
+  // guest source intact so an interrupted migration can be retried safely.
   await env.DB!.prepare(`CREATE TABLE IF NOT EXISTS ${ATTACHMENTS} (id TEXT NOT NULL,owner_id TEXT NOT NULL,object_key TEXT NOT NULL,size INTEGER NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(owner_id,id))`).run();
   const rows = await env.DB!.prepare(`SELECT id,object_key,size FROM ${ATTACHMENTS} WHERE owner_id=?`).bind(guestId).all<{id:string;object_key:string;size:number}>();
   for (const row of rows.results) {
     const object = await env.BUCKET!.get(row.object_key);
     if (!object) throw new Error('guest_attachment_missing');
     const clear = decryptUserAttachment(guestId, row.id, new Uint8Array(await object.arrayBuffer()));
-    const cipher = encryptUserAttachment(accountId, row.id, clear);
+    if (clear.length !== row.size) throw new Error('invalid_guest_attachment');
+    let existing = await env.DB!.prepare(`SELECT object_key,size FROM ${ATTACHMENTS} WHERE owner_id=? AND id=?`)
+      .bind(accountId, row.id).first<{object_key:string;size:number}>();
+    if (!existing) {
+      const cipher = encryptUserAttachment(accountId, row.id, clear);
+      const newObjectKey = `attachments/${randomUUID()}`;
+      await env.BUCKET!.put(newObjectKey, new Blob([cipher]).stream() as ReadableStream, {httpMetadata:{contentType:'application/octet-stream'}});
+      try {
+        const inserted = await env.DB!.prepare(`INSERT OR IGNORE INTO ${ATTACHMENTS}(id,owner_id,object_key,size,created_at) VALUES(?,?,?,?,?)`)
+          .bind(row.id, accountId, newObjectKey, row.size, Date.now()).run();
+        if (!inserted.meta.changes) await env.BUCKET!.delete(newObjectKey);
+      } catch (error) {
+        await env.BUCKET!.delete(newObjectKey).catch(() => {});
+        throw error;
+      }
+      existing = await env.DB!.prepare(`SELECT object_key,size FROM ${ATTACHMENTS} WHERE owner_id=? AND id=?`)
+        .bind(accountId, row.id).first<{object_key:string;size:number}>();
+    }
+    if (!existing || existing.size !== row.size) throw new Error('guest_attachment_conflict');
+    const copy = await env.BUCKET!.get(existing.object_key);
+    if (!copy) throw new Error('guest_attachment_copy_missing');
+    const copied = decryptUserAttachment(accountId, row.id, new Uint8Array(await copy.arrayBuffer()));
+    const matches = Buffer.from(clear).equals(Buffer.from(copied));
     clear.fill(0);
-    const newObjectKey = `attachments/${randomUUID()}`;
-    await env.BUCKET!.put(newObjectKey, new Blob([cipher]).stream() as ReadableStream, {httpMetadata:{contentType:'application/octet-stream'}});
-    await env.DB!.prepare(`INSERT OR IGNORE INTO ${ATTACHMENTS}(id,owner_id,object_key,size,created_at) SELECT id,?, ?,size,created_at FROM ${ATTACHMENTS} WHERE owner_id=? AND id=?`).bind(accountId,newObjectKey,guestId,row.id).run();
-    await env.DB!.prepare(`DELETE FROM ${ATTACHMENTS} WHERE owner_id=? AND id=?`).bind(guestId,row.id).run();
-    await env.BUCKET!.delete(row.object_key).catch(()=>{});
+    copied.fill(0);
+    if (!matches) throw new Error('guest_attachment_conflict');
   }
-  await env.DB!.prepare(`DELETE FROM ${TABLE} WHERE user_id=?`).bind(guestId).run();
-  deleteUserDataKey(guestId);
+  const accountCiphertext = JSON.stringify(encryptUserVault(accountId, data));
+  await env.DB!.prepare(`INSERT OR IGNORE INTO ${TABLE}(user_id,ciphertext,revision,updated_at) VALUES(?,?,1,?)`)
+    .bind(accountId, accountCiphertext, Date.now()).run();
 }
 
 function decodeTransport(value: unknown) {

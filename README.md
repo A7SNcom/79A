@@ -1,55 +1,32 @@
-# حصى (Hasa)
+# Hasa
 
-تطبيق عربي للمهام والخطوات والملاحظات واليوميات. يعمل هذا المشروع باستخدام Next.js وSQLite، ويحفظ المرفقات محليًا. هذه التعليمات لإعداد نسخة مستقلة، وليست أوامر لتغيير خدمة الإنتاج الحالية.
+Arabic task and journal app. Next.js, SQLite, and local attachments. MIT licensed.
 
-## بنية المشروع
+## Self-host
 
-- `app/task-app.tsx`: واجهة المهام والتنقل.
-- `app/components/`: مكونات الواجهة.
-- `app/api/` و`app/lib/`: واجهات التطبيق ومنطق البيانات.
-- `lib/`: التخزين المحلي والبريد والتشفير على الخادم.
-- `drizzle/`: مخطط قاعدة البيانات الأولي وترحيلاته.
-- `public/`: أصول الواجهة وأيقونات تطبيق الويب.
-- `scripts/`: أدوات التهيئة والاختبارات. يتضمن المشروع أيضًا ملفات Sites/Vinext لا تُستخدم لتشغيل نسخة Docker المبينة أدناه.
+Requires Node.js 22.13+, Corepack, pnpm, Python 3, Docker Compose, HTTPS, and outbound SMTP port 25. Configure SPF, DKIM and DMARC for your mail domain.
 
-## تشغيل نسخة جديدة
-
-المتطلبات: Linux أو macOS، وNode.js 22.13 أو أحدث مع Corepack وpnpm، وPython 3 وDocker وDocker Compose. تحتاج خدمة عامة إلى نطاق HTTPS وبريد صادر يعمل؛ البريد يستخدم MX وSMTP عبر المنفذ 25 وTLS، مع ضبط SPF وDKIM وDMARC لنطاقك. إن منع مزود الخادم المنفذ 25 فلن تصل رموز الدخول.
-
-1. أنشئ ثلاثة مجلدات خاصة خارج المستودع للبيانات والإعدادات وقاعدة المفاتيح، واجعلها مملوكة لمستخدم الحاوية UID/GID 1000، ثم عيّن مساراتها المطلقة في `HASA_DATA_DIR` و`HASA_CONFIG_DIR` و`HASA_KEYS_DIR`. لا تستخدم مجلد المشروع لهذه البيانات. ضع ملف DKIM الخاص داخل مجلد الإعدادات باسم `dkim-private.pem` بحيث تقرؤه الحاوية، مع حماية المجلد من بقية المستخدمين.
-2. انسخ `.env.example` إلى ملف `runtime.env` داخل مجلد الإعدادات الخاص، واضبط القيم. `KHUTWA_ORIGIN` يجب أن يطابق عنوان التطبيق الخارجي تمامًا. أنشئ `KHUTWA_OTP_SECRET` و`KHUTWA_MIGRATION_BRIDGE_SECRET` عشوائيين ومختلفين، واضبط `KHUTWA_KEY_ENCRYPTION_KEY` على مفتاح عشوائي بطول 32 بايت مرمّز Base64؛ يمكن توليده باستخدام `openssl rand -base64 32`. لا تشارك أيًا من هذه القيم. مسارات البيانات والمفاتيح داخل الحاوية يضبطها ملف Compose.
-3. أنشئ قاعدة بيانات **جديدة فقط**، خارج المشروع:
+1. Create private data, config, and key directories **outside** this repository, owned by UID/GID 1000. Export their absolute paths as `HASA_DATA_DIR`, `HASA_CONFIG_DIR`, and `HASA_KEYS_DIR`.
+2. Copy `.env.example` to `$HASA_CONFIG_DIR/runtime.env`. Set your HTTPS origin, mail domain and HELO; generate unique secrets and a 32-byte Base64 key (`openssl rand -base64 32`). Put your DKIM private key in `$HASA_CONFIG_DIR/dkim-private.pem`. Protect these files.
+3. Create a **new** database and ensure UID 1000 can read and write it:
 
    ```sh
    python3 scripts/init-selfhost-db.py "$HASA_DATA_DIR/khutwa.sqlite"
    ```
 
-   الأداة ترفض الكتابة فوق قاعدة موجودة. امنح مستخدم الحاوية UID 1000 ملكية الملف والمجلدات قبل التشغيل. لا تستخدم هذه الأداة لترحيل أو استبدال بيانات إنتاج موجودة.
-4. ثبّت الاعتماديات وابنِ التطبيق والصورة:
+4. Build and start, then place an HTTPS reverse proxy in front of `127.0.0.1:3000`. Apply per-client rate limits to login and verification at the trusted proxy:
 
    ```sh
    corepack pnpm install --frozen-lockfile
    KHUTWA_DATA_DIR=/data KHUTWA_ORIGIN=https://example.com corepack pnpm exec next build
    docker build -t hasa:local .
-   docker compose -f compose.yaml up -d
+   docker compose up -d
    ```
 
-   استبدل عنوان البناء بعنوانك. يُنشر المنفذ على `127.0.0.1:3000`؛ ضع وكيل HTTPS أمامه واضبط `KHUTWA_ORIGIN` وفق العنوان الخارجي. لا تنشر الحاوية مباشرة على الإنترنت دون ضبط الحماية والنسخ الاحتياطي.
+Replace the example origin with your own. For local development, configure separate data and keys, then run `corepack pnpm exec next dev`. The `npm run dev` and `npm run build` commands target the alternative Sites/Vinext runtime.
 
-للتطوير المحلي باستخدام Next.js استخدم `corepack pnpm exec next dev` بعد إعداد قاعدة ومفاتيح منفصلة عن الإنتاج وبيئة محلية مستقلة. `npm run dev` و`npm run build` تخصان المسار البديل Sites/Vinext في هذا المستودع.
+## Tests and backups
 
-## الاختبارات والنسخ الاحتياطي
+Run `node --test scripts/*.test.mjs`. After building, run `node scripts/security.integration.mjs`. Back up data, attachments, the key database, the master key and configuration together; test recovery. `scripts/backup.py` is legacy and does **not** back up current keys. See [encryption](docs/end-to-end-encryption.md).
 
-```sh
-node --test scripts/*.test.mjs
-```
-
-احفظ نسخة متسقة من قاعدة SQLite والمرفقات وقاعدة المفاتيح ومفتاح التشفير الرئيسي وإعدادات التشغيل في مكان خاص منفصل عن الخادم، واختبر الاستعادة على بيئة معزولة. فقدان المفتاح الرئيسي أو قاعدة المفاتيح يجعل البيانات المشفرة غير قابلة للاستعادة. النسخ الاحتياطية تحتوي أسرارًا، فلا تضعها في المستودع. `scripts/backup.py` خاص ببيئة قديمة ولا يدعم قاعدة المفاتيح الحالية؛ لا تستخدمه لنسخ الإنتاج.
-
-المحتوى مشفر أثناء التخزين على الخادم باستخدام مفتاح لكل حساب مغلف بمفتاح رئيسي. يستطيع مشغّل الخادم الذي يملك المفاتيح فك البيانات؛ ليس هذا تشفيرًا من طرف إلى طرف. [تفاصيل التشفير](docs/end-to-end-encryption.md).
-
-## الترخيص والأمان
-
-الشيفرة مرخصة بموجب [MIT](LICENSE). تراخيص المكونات المضمّنة محفوظة بجوار ملفاتها؛ تحقق من تراخيص الاعتماديات والأصول عند التوزيع. راجع `AGENTS.md` قبل إجراء تغييرات، ولا تضع بيانات مستخدمين أو أسرارًا في المشروع أو السجلات أو Git. استخدام المشروع للإنتاج العام يتطلب مراجعة أمنية وتشغيلية مناسبة.
-
-تستخدم بعض الاعتماديات تراخيص مستقلة، منها مكتبة libvips ضمن Sharp بترخيص LGPL-3.0-or-later وبيانات caniuse-lite بترخيص CC-BY-4.0. تنطبق شروط أصحابها عند توزيعها؛ راجع تراخيص الحزم والملفات المضمّنة عند إنشاء إصدار.
+Never publish secrets, real configuration, backups or user data. A server operator can decrypt stored content. Review security and operations before a public deployment. Third-party dependencies and assets have their own licenses.

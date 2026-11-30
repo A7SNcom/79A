@@ -13,7 +13,7 @@ const safeImage=/^image\/(png|jpeg|gif|webp)$/i;
 const safeVideo=/^video\/(mp4|webm|quicktime|ogg)$/i;
 const safeInline=(mime:string)=>safeImage.test(mime)||safeVideo.test(mime)||mime.toLowerCase()==='application/pdf';
 async function authenticate(taskId:string|null){const user=await getChatGPTUser();if(!user||!validId(taskId)||await rejectLegacyDataAccess(user.userId))return null;const task=await accessTask(taskId,user.userId);return task?{user,task}:null}
-function sameOrigin(request:Request){const origin=request.headers.get('origin');return !origin||origin===process.env.KHUTWA_ORIGIN}
+function sameOrigin(request:Request){const origin=request.headers.get('origin');return !!origin&&origin===process.env.KHUTWA_ORIGIN}
 function logStatement(taskId:string,uid:string,name:string,action:string,value:string|null,before:string|null=null){return env.DB!.prepare(`INSERT INTO activity(id,owner_id,task_id,actor_id,actor_name,action,task_title,before_value,after_value,scope_ids,created_at) SELECT ?,t.user_id,t.id,?,?,?,t.title,?,?,${lineage('t')},? FROM tasks t WHERE t.id=? AND t.deleted_at IS NULL AND ${accessGuard('t')}`).bind(crypto.randomUUID(),uid,name,action,before,value,Date.now(),taskId,uid,uid)}
 export async function GET(request:Request){
  const url=new URL(request.url),taskId=url.searchParams.get('taskId'),id=url.searchParams.get('id');

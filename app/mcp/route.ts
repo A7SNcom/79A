@@ -1,5 +1,6 @@
 import { GET as listTasks, POST as updateTasks } from '../api/tasks/route';
 import { getChatGPTUser } from '../chatgpt-auth';
+import { validPost } from '../lib/collaboration';
 export const dynamic = 'force-dynamic';
 
 const tools = [
@@ -13,6 +14,7 @@ const tools = [
 ];
 const actions: Record<string,string> = {create_task:'create',rename_task:'rename',complete_task:'toggle',schedule_task:'schedule',color_task:'color',delete_task:'delete'};
 export async function POST(request:Request){
+  if (!validPost(request)) return Response.json({error:'invalid'}, {status:403,headers:{'Cache-Control':'no-store'}});
   const user=await getChatGPTUser();
   if(!user)return Response.json({error:'unauthorized'},{status:401,headers:{'Cache-Control':'no-store'}});
   let body:{jsonrpc?:string,id?:string|number|null,method?:string,params?:{name?:string,arguments?:Record<string,unknown>}};

@@ -1,4 +1,5 @@
 import { env } from '@/lib/selfhost-storage';
+import { decryptUserAttachment } from '@/lib/server-encryption';
 import { getChatGPTUser } from '../../../chatgpt-auth';
 import { reply, validPost } from '../../../lib/collaboration';
 
@@ -8,6 +9,10 @@ const BATCH_FILES = 20;
 async function ensureTables() {
   await env.DB!.prepare(`CREATE TABLE IF NOT EXISTS server_encrypted_vaults (
     user_id TEXT PRIMARY KEY NOT NULL, ciphertext TEXT NOT NULL, revision INTEGER NOT NULL, updated_at INTEGER NOT NULL
+  )`).run();
+  await env.DB!.prepare(`CREATE TABLE IF NOT EXISTS server_encrypted_attachments (
+    id TEXT NOT NULL, owner_id TEXT NOT NULL, object_key TEXT NOT NULL, size INTEGER NOT NULL,
+    created_at INTEGER NOT NULL, PRIMARY KEY(owner_id,id)
   )`).run();
   await env.DB!.prepare(`CREATE TABLE IF NOT EXISTS daily_journals (
     user_id TEXT NOT NULL, journal_date TEXT NOT NULL, content TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL,
@@ -30,6 +35,16 @@ export async function POST(request: Request) {
       WHERE t.user_id=? AND a.object_key IS NOT NULL ORDER BY a.id LIMIT ?`)
       .bind(user.userId, BATCH_FILES).all<{ id: string; object_key: string }>();
     for (const file of files.results) {
+      const copy = await env.DB!.prepare('SELECT object_key FROM server_encrypted_attachments WHERE owner_id=? AND id=?')
+        .bind(user.userId, file.id).first<{object_key:string}>();
+      if (!copy) return reply({ error: 'attachment_not_verified' }, 409);
+      const original = await env.BUCKET!.get(file.object_key);
+      const encrypted = await env.BUCKET!.get(copy.object_key);
+      if (!original || !encrypted) return reply({ error: 'attachment_not_verified' }, 409);
+      const clear = decryptUserAttachment(user.userId, file.id, new Uint8Array(await encrypted.arrayBuffer()));
+      const matches = Buffer.from(await original.arrayBuffer()).equals(Buffer.from(clear));
+      clear.fill(0);
+      if (!matches) return reply({ error: 'attachment_not_verified' }, 409);
       await env.BUCKET!.delete(file.object_key);
       await env.DB!.prepare('DELETE FROM task_attachments WHERE id=? AND object_key=?').bind(file.id, file.object_key).run();
     }
@@ -39,7 +54,7 @@ export async function POST(request: Request) {
 
     await env.DB!.batch([
       env.DB!.prepare('DROP TRIGGER IF EXISTS activity_no_delete'),
-      env.DB!.prepare('DELETE FROM activity WHERE owner_id=? OR actor_id=?').bind(user.userId, user.userId),
+      env.DB!.prepare('DELETE FROM activity WHERE owner_id=?').bind(user.userId),
       env.DB!.prepare('DELETE FROM task_attachments WHERE task_id IN (SELECT id FROM tasks WHERE user_id=?)').bind(user.userId),
       env.DB!.prepare('DELETE FROM task_details WHERE task_id IN (SELECT id FROM tasks WHERE user_id=?)').bind(user.userId),
       env.DB!.prepare('DELETE FROM recurrence_checks WHERE task_id IN (SELECT id FROM tasks WHERE user_id=?)').bind(user.userId),

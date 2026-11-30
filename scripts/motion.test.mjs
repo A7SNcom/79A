@@ -22,10 +22,10 @@ class Runner{
  unmount(){for(const hook of this.hooks)hook?.cleanup?.()}
 }
 const react={useRef:v=>runner.ref(v),useState:v=>runner.state(v),useLayoutEffect:(fn,deps)=>runner.effect(fn,deps)};
-const module={exports:{}};
+const testModule={exports:{}};
 const source=fs.readFileSync(new URL('../app/components/motion.tsx',import.meta.url),'utf8');
-vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText,{module,exports:module.exports,require:name=>name==='react'?react:{jsx:(type,props)=>({type,props})},window:windowMock,getComputedStyle:node=>node.style,DOMMatrixReadOnly:class{m41=0;m42=0}});
-const {MotionPresence,useTaskLayout}=module.exports;
+vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText,{module:testModule,exports:testModule.exports,require:name=>name==='react'?react:{jsx:(type,props)=>({type,props})},window:windowMock,getComputedStyle:node=>node.style,DOMMatrixReadOnly:class{m41=0;m42=0}});
+const {MotionPresence,useTaskLayout}=testModule.exports;
 const tick=async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()};
 const surface=()=>{const root=new Node();root.overlay=new Node();root.dialog=new Node();return root};
 let checks=0;
