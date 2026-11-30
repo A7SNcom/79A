@@ -1,3 +1,4 @@
+import { appConfig } from '@/lib/runtime-config';
 import { env } from '@/lib/selfhost-storage';
 import { getChatGPTUser } from '../../../../../chatgpt-auth';
 import { reply, validId } from '../../../../../lib/collaboration';
@@ -8,7 +9,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   const user = await getChatGPTUser();
   if (!user) return reply({ error: 'unauthorized' }, 401);
   const origin = request.headers.get('origin');
-  if (origin && origin !== process.env.KHUTWA_ORIGIN) return reply({ error: 'invalid' }, 403);
+  if (origin && origin !== appConfig('ORIGIN')) return reply({ error: 'invalid' }, 403);
   const { id } = await context.params;
   const taskId = new URL(request.url).searchParams.get('taskId');
   if (!validId(taskId) || !validId(id) || !/^[0-9a-f-]{36}$/i.test(id)) return reply({ error: 'invalid' }, 400);

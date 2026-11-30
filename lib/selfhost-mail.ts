@@ -1,3 +1,4 @@
+import { appConfig } from '@/lib/runtime-config';
 import 'server-only';
 import { resolve4, resolveMx, resolveTxt } from 'node:dns/promises';
 import { createPublicKey } from 'node:crypto';
@@ -12,7 +13,7 @@ async function verifiedSigningKey(domain: string) {
   if (signingCache && signingCache.domain === domain && signingCache.until > Date.now()) return signingCache.privateKey;
   let privateKey: string | null = null;
   try {
-    const path = process.env.KHUTWA_DKIM_KEY_PATH;
+    const path = appConfig('DKIM_KEY_PATH');
     if (!path) throw new Error('Signing key unavailable');
     const candidate = await readFile(/* turbopackIgnore: true */ path, 'utf8');
     const expected = createPublicKey(candidate).export({ type: 'spki', format: 'der' }).toString('base64');
@@ -32,8 +33,8 @@ async function verifiedSigningKey(domain: string) {
   return privateKey;
 }
 export async function sendLoginCode(email: string, code: string) {
-  const domain=process.env.KHUTWA_MAIL_DOMAIN;
-  const helo=process.env.KHUTWA_MAIL_HELO;
+  const domain=appConfig('MAIL_DOMAIN');
+  const helo=appConfig('MAIL_HELO');
   if (!domain || !helo) throw new Error('Mail transport not configured');
   const recipientDomain=email.slice(email.lastIndexOf('@')+1);
   const mx=await resolveMx(recipientDomain);

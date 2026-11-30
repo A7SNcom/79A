@@ -7,14 +7,14 @@ import tempfile
 from pathlib import Path
 
 if len(sys.argv) != 2:
-    raise SystemExit('Usage: python3 scripts/init-selfhost-db.py /private/data/khutwa.sqlite')
+    raise SystemExit('Usage: python3 scripts/init-selfhost-db.py /private/data/79a.sqlite')
 target = Path(sys.argv[1]).expanduser().resolve()
 if target.exists():
     raise SystemExit('Database already exists; refusing to overwrite it')
 if not target.parent.is_dir():
     raise SystemExit('Create the private data directory first')
 source = Path(__file__).resolve().parent.parent
-fd, temporary = tempfile.mkstemp(prefix='.hasa-init-', dir=target.parent)
+fd, temporary = tempfile.mkstemp(prefix='.79a-init-', dir=target.parent)
 os.close(fd)
 try:
     with sqlite3.connect(temporary) as db:

@@ -1,3 +1,4 @@
+import { appConfig } from '@/lib/runtime-config';
 import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { env } from '@/lib/selfhost-storage';
@@ -5,12 +6,12 @@ import { sendLoginCode } from '@/lib/selfhost-mail';
 import { safeReturnPath } from '../chatgpt-auth';
 export const dynamic = 'force-dynamic';
 export async function POST(request: Request) {
- const origin=process.env.KHUTWA_ORIGIN, pepper=process.env.KHUTWA_OTP_SECRET;
+ const origin=appConfig('ORIGIN'), pepper=appConfig('OTP_SECRET');
  if (!origin || request.headers.get('origin')!==origin) return new Response('Forbidden',{status:403});
  if (!pepper || pepper.length<32) return new Response('Email service unavailable',{status:503});
  const form=await request.formData(), email=String(form.get('email')||'').trim().toLowerCase().slice(0,254), returnTo=safeReturnPath(String(form.get('return_to')||'/'));
  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return new Response('Invalid request',{status:400});
- const go=()=>{const response=NextResponse.redirect(new URL(`/verify?${new URLSearchParams({return_to:returnTo})}`,origin),303);response.cookies.set('khutwa_pending_email',email,{httpOnly:true,secure:origin.startsWith('https://'),sameSite:'lax',path:'/',maxAge:600});return response};
+ const go=()=>{const response=NextResponse.redirect(new URL(`/verify?${new URLSearchParams({return_to:returnTo})}`,origin),303);response.cookies.set('app79a_pending_email',email,{httpOnly:true,secure:origin.startsWith('https://'),sameSite:'lax',path:'/',maxAge:600});return response};
  let user=await env.DB.prepare('SELECT user_id FROM auth_users WHERE email=? AND disabled=0').bind(email).first<{user_id:string}>();
  if (!user) {
   const now=Date.now();

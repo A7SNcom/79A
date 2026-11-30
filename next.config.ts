@@ -3,6 +3,12 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   output: 'standalone',
   poweredByHeader: false,
+  async redirects() {
+    return [
+      { source: '/hasa-:asset', destination: '/79a-:asset', permanent: false },
+      { source: '/icons/hasa-:asset', destination: '/icons/79a-:asset', permanent: false },
+    ];
+  },
   async headers() {
     const pages = ['/', '/history', '/signin-with-chatgpt', '/verify', '/migration/verify', '/share/:path*'];
     return [{

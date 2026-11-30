@@ -1,3 +1,5 @@
+import { readSessionCookie } from '@/app/lib/session-cookies';
+import { appConfig } from '@/lib/runtime-config';
 import { createHash,createHmac,randomBytes } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
@@ -6,15 +8,15 @@ import { safeReturnPath } from '../chatgpt-auth';
 import { normalizeDigits } from '../lib/digits';
 export const dynamic='force-dynamic';
 export async function POST(request:Request) {
- const origin=process.env.KHUTWA_ORIGIN, pepper=process.env.KHUTWA_OTP_SECRET;
+ const origin=appConfig('ORIGIN'), pepper=appConfig('OTP_SECRET');
  if (!origin || request.headers.get('origin')!==origin) return new Response('Forbidden',{status:403});
  if (!pepper || pepper.length<32) return new Response('Unavailable',{status:503});
- const form=await request.formData(), email=((await cookies()).get('khutwa_pending_email')?.value||'').trim().toLowerCase().slice(0,254), code=normalizeDigits(String(form.get('code')||'')).trim(), returnTo=safeReturnPath(String(form.get('return_to')||'/'));
+ const form=await request.formData(), email=(readSessionCookie(await cookies(), 'pending_email')||'').trim().toLowerCase().slice(0,254), code=normalizeDigits(String(form.get('code')||'')).trim(), returnTo=safeReturnPath(String(form.get('return_to')||'/'));
  const fail=()=>NextResponse.redirect(new URL(email?`/verify?${new URLSearchParams({return_to:returnTo,error:'1'})}`:'/signin-with-chatgpt?error=1',origin),303);
  if (!email || !/^[0-9]{6}$/.test(code)) return fail();
  const hash=createHmac('sha256',pepper).update(email+'\0'+code).digest('hex');
  const token=randomBytes(32).toString('hex'), tokenHash=createHash('sha256').update(token).digest('hex'), now=Date.now(), expiry=now+30*86400000;
- const guestToken=(await cookies()).get('khutwa_guest')?.value;
+ const guestToken=readSessionCookie(await cookies(), 'guest');
  const guestId=guestToken&&/^[a-f0-9]{64}$/.test(guestToken)?`guest_${createHash('sha256').update(guestToken).digest('hex')}`:null;
  let accountAlreadyEncrypted=false;
  let accountId:string|null=null;
@@ -58,8 +60,8 @@ export async function POST(request:Request) {
  const result=await env.DB.batch(statements);
  if (!result[1].meta.changes) return fail();
  const response=NextResponse.redirect(new URL(returnTo,origin),303);
- response.cookies.set('khutwa_session',token,{httpOnly:true,secure:origin.startsWith('https://'),sameSite:'lax',path:'/',expires:new Date(expiry)});
- response.cookies.set('khutwa_pending_email','',{httpOnly:true,secure:origin.startsWith('https://'),sameSite:'lax',path:'/',maxAge:0});
- if(guestId&&!accountAlreadyEncrypted&&!guestHasManagedVault)response.cookies.set('khutwa_guest','',{httpOnly:true,secure:origin.startsWith('https://'),sameSite:'lax',path:'/',maxAge:0});
+ response.cookies.set('app79a_session',token,{httpOnly:true,secure:origin.startsWith('https://'),sameSite:'lax',path:'/',expires:new Date(expiry)});
+ for(const name of ['app79a_pending_email','khutwa_pending_email'])response.cookies.set(name,'',{httpOnly:true,secure:origin.startsWith('https://'),sameSite:'lax',path:'/',maxAge:0});
+ if(guestId&&!accountAlreadyEncrypted&&!guestHasManagedVault)for(const name of ['app79a_guest','khutwa_guest'])response.cookies.set(name,'',{httpOnly:true,secure:origin.startsWith('https://'),sameSite:'lax',path:'/',maxAge:0});
  return response;
 }

@@ -1,3 +1,4 @@
+import { readSessionCookie } from '@/app/lib/session-cookies';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { createHash } from 'node:crypto';
@@ -6,7 +7,7 @@ import { env } from '@/lib/selfhost-storage';
 export type ChatGPTUser = { userId: string; displayName: string; email: string; fullName: string | null; isGuest?: boolean };
 
 export async function getChatGPTUser(): Promise<ChatGPTUser | null> {
-  const token = (await cookies()).get('khutwa_session')?.value;
+  const token = readSessionCookie(await cookies(), 'session');
   if (token && /^[a-f0-9]{64}$/.test(token)) {
     const hash = createHash('sha256').update(token).digest('hex');
     const user = await env.DB.prepare(`SELECT u.user_id AS userId, u.display_name AS displayName,
@@ -15,7 +16,7 @@ export async function getChatGPTUser(): Promise<ChatGPTUser | null> {
     if (user) return user;
   }
 
-  const guestToken = (await cookies()).get('khutwa_guest')?.value;
+  const guestToken = readSessionCookie(await cookies(), 'guest');
   if (!guestToken || !/^[a-f0-9]{64}$/.test(guestToken)) return null;
   const guestId = createHash('sha256').update(guestToken).digest('hex');
   return { userId: `guest_${guestId}`, displayName: 'زائر', email: 'guest@local.invalid', fullName: 'زائر', isGuest: true };

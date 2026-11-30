@@ -1,20 +1,20 @@
-# Keep HASA_CONFIG_DIR, HASA_DATA_DIR, and HASA_KEYS_DIR outside the source checkout.
+# Keep APP79A_CONFIG_DIR, APP79A_DATA_DIR, and APP79A_KEYS_DIR outside the source checkout.
 services:
-  hasa:
-    image: hasa:local
+  app79a:
+    image: 79a:local
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    env_file: ${HASA_CONFIG_DIR:?Set HASA_CONFIG_DIR}/runtime.env
+    env_file: ${APP79A_CONFIG_DIR:?Set APP79A_CONFIG_DIR}/runtime.env
     environment:
-      KHUTWA_DATA_DIR: /data
-      KHUTWA_KEY_DB_PATH: /keys/khutwa-keys.sqlite
-      KHUTWA_DKIM_KEY_PATH: /run/hasa/dkim-private.pem
+      APP79A_DATA_DIR: /data
+      APP79A_KEY_DB_PATH: /keys/79a-keys.sqlite
+      APP79A_DKIM_KEY_PATH: /run/79a/dkim-private.pem
     volumes:
-      - ${HASA_DATA_DIR:?Set HASA_DATA_DIR}:/data
-      - ${HASA_KEYS_DIR:?Set HASA_KEYS_DIR}:/keys
-      - ${HASA_CONFIG_DIR:?Set HASA_CONFIG_DIR}/dkim-private.pem:/run/hasa/dkim-private.pem:ro
+      - ${APP79A_DATA_DIR:?Set APP79A_DATA_DIR}:/data
+      - ${APP79A_KEYS_DIR:?Set APP79A_KEYS_DIR}:/keys
+      - ${APP79A_CONFIG_DIR:?Set APP79A_CONFIG_DIR}/dkim-private.pem:/run/79a/dkim-private.pem:ro
     ports:
       - 127.0.0.1:3000:3000
     tmpfs:

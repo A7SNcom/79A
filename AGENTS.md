@@ -8,7 +8,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
-## Hasa
+## 79A
 
 - Keep secrets, user data, keys, backups, and real configuration outside Git.
 - This repository is public. Review every change and scan for secrets before publishing.

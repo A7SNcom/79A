@@ -307,7 +307,11 @@ export default function TaskApp({invitationToken,initialHistory=false,isAuthenti
    sceneAnimation.current=shell.animate([{opacity:1},{opacity:0}],{duration:320,easing:easeIn,fill:'forwards'});
    try{await sceneAnimation.current.finished}catch{}
   }
-  if(mounted.current)window.location.assign('/signout-with-chatgpt?return_to=%2F');
+  if(mounted.current){
+   try { const response=await fetch('/signout-with-chatgpt',{method:'POST',cache:'no-store'}); if(response.ok)window.location.assign('/'); }
+   catch { /* Keep the current session if sign-out fails. */ }
+   finally { if(mounted.current){navBusy.current=false;setNavigating(false)} }
+  }
  }
 
  async function saveDates(task:Task,startDate:string|null,dueDate:string|null,repeat:RepeatMode){

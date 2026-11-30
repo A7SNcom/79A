@@ -370,7 +370,7 @@ body,*{scrollbar-width:none}
 .floating-navigation::after{-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);-webkit-mask-image:linear-gradient(to top,var(--edge-blur-stops));mask-image:linear-gradient(to top,var(--edge-blur-stops))}
 html,body{overscroll-behavior-y:auto}
 .navigation-ghost-layer{z-index:9}
-.os-theme-khutwa{--os-size:6px;--os-padding-perpendicular:1px;--os-padding-axis:4px;--os-handle-bg:color-mix(in srgb,var(--ink) 20%,transparent);--os-handle-bg-hover:color-mix(in srgb,var(--ink) 32%,transparent);--os-handle-bg-active:color-mix(in srgb,var(--ink) 40%,transparent);--os-handle-border-radius:20px;--os-track-bg:transparent;--os-handle-min-size:28px}
+.os-theme-79a{--os-size:6px;--os-padding-perpendicular:1px;--os-padding-axis:4px;--os-handle-bg:color-mix(in srgb,var(--ink) 20%,transparent);--os-handle-bg-hover:color-mix(in srgb,var(--ink) 32%,transparent);--os-handle-bg-active:color-mix(in srgb,var(--ink) 40%,transparent);--os-handle-border-radius:20px;--os-track-bg:transparent;--os-handle-min-size:28px}
 .os-scrollbar{z-index:7}
 .os-scrollbar-horizontal{display:none}
 html:has(.workspace[data-sliding]) .os-scrollbar{opacity:0!important;pointer-events:none!important}

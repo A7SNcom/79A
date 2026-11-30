@@ -2,23 +2,29 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID, createHash, createHmac } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const dir = await mkdtemp(join(tmpdir(), 'hasa-test-'));
+const legacyMode = process.env.APP79A_TEST_LEGACY === '1';
+const dbName = legacyMode ? 'khutwa.sqlite' : '79a.sqlite';
+const dir = await mkdtemp(join(tmpdir(), '79a-test-'));
 let server;
 try {
   const data = join(dir, 'data'); await mkdir(data);
-  const init = spawnSync('python3', ['scripts/init-selfhost-db.py', join(data, 'khutwa.sqlite')]);
+  const init = spawnSync('python3', ['scripts/init-selfhost-db.py', join(data, dbName)]);
   assert.equal(init.status, 0, init.stderr.toString());
   const socket = createServer(); await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve));
   const port = socket.address().port; await new Promise(resolve => socket.close(resolve));
   const origin = `http://127.0.0.1:${port}`;
+  await cp('public', '.next/standalone/public', {recursive:true});
+  await cp('.next/static', '.next/standalone/.next/static', {recursive:true});
   const otpSecret = randomBytes(32).toString('hex');
-  server = spawn(process.execPath, ['.next/standalone/server.js'], { env: { ...process.env, NODE_ENV:'production', HOSTNAME:'127.0.0.1', PORT:String(port), KHUTWA_ORIGIN:origin, KHUTWA_DATA_DIR:data, KHUTWA_KEY_DB_PATH:join(dir,'keys.sqlite'), KHUTWA_KEY_ENCRYPTION_KEY:randomBytes(32).toString('base64'), KHUTWA_OTP_SECRET:otpSecret }, stdio:'ignore' });
+  const prefix = legacyMode ? 'KHUTWA_' : 'APP79A_';
+  const settings = Object.fromEntries(Object.entries({ORIGIN:origin, DATA_DIR:data, KEY_DB_PATH:join(dir,'keys.sqlite'), KEY_ENCRYPTION_KEY:randomBytes(32).toString('base64'), OTP_SECRET:otpSecret}).map(([key,value])=>[prefix+key,value]));
+  server = spawn(process.execPath, ['.next/standalone/server.js'], { env: { ...process.env, NODE_ENV:'production', HOSTNAME:'127.0.0.1', PORT:String(port), ...settings }, stdio:'ignore' });
   let ready = false;
   for (let i=0; i<100; i++) { try { await fetch(origin); ready=true; break; } catch { await new Promise(resolve=>setTimeout(resolve,100)); } }
   assert.ok(ready, 'test server did not start');
@@ -28,8 +34,16 @@ try {
   assert.equal(page.headers.get('x-frame-options'),'DENY');
   assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
   assert.equal((await request('/api/vault')).status,401);
+  const oldIcon = await request('/icons/hasa-stone-v4-192.png', {redirect:'manual'});
+  assert.equal(oldIcon.status,307);
+  assert.equal(oldIcon.headers.get('location'),'/icons/79a-stone-v4-192.png');
+  assert.equal((await request('/icons/79a-stone-v4-192.png')).status,200);
+  const oldManifest=await request('/hasa-stone-v4-manifest.webmanifest',{redirect:'manual'});
+  assert.equal(oldManifest.status,307);
+  assert.equal(oldManifest.headers.get('location'),'/79a-stone-v4-manifest.webmanifest');
   const guest = await request('/api/guest-session',{method:'POST',headers:{origin}});
-  const cookie = guest.headers.get('set-cookie').split(';')[0];
+  const issuedCookie = guest.headers.get('set-cookie').split(';')[0];
+  const cookie = legacyMode ? issuedCookie.replace('app79a_guest=', 'khutwa_guest=') : issuedCookie;
   const other = await request('/api/guest-session',{method:'POST',headers:{origin}});
   const otherCookie = other.headers.get('set-cookie').split(';')[0];
   const marker = `private-${randomUUID()}`;
@@ -46,14 +60,14 @@ try {
   assert.equal((await request(`/api/vault/attachments/${fileId}`,{method:'PUT',headers:{cookie,origin,'content-type':'application/octet-stream'},body:bytes})).status,200);
   assert.equal((await request(`/api/vault/attachments/${fileId}`,{headers:{cookie:otherCookie}})).status,404);
   const token=cookie.split('=')[1], guestId='guest_'+createHash('sha256').update(token).digest('hex');
-  const db=new DatabaseSync(join(data,'khutwa.sqlite'));
+  const db=new DatabaseSync(join(data,dbName));
   const row=db.prepare('SELECT object_key FROM server_encrypted_attachments WHERE owner_id=? AND id=?').get(guestId,fileId);
   const file=join(data,row.object_key), saved=file+'.saved';
   assert.ok(!(await readFile(file)).includes(bytes));
   const session=randomBytes(32).toString('hex'), userId=`test_${randomUUID()}`;
   db.prepare('INSERT INTO auth_users(user_id,email,display_name) VALUES(?,?,?)').run(userId,'test@example.invalid','Test');
   db.prepare('INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').run(createHash('sha256').update(session).digest('hex'),userId,Date.now()+60000);
-  const accountCookie=`khutwa_session=${session}; ${cookie}`;
+  const accountCookie=`${legacyMode?'khutwa_session':'app79a_session'}=${session}; ${cookie}`;
   await rename(file,saved);
   assert.equal((await request('/api/vault',{headers:{cookie:accountCookie}})).status,500);
   assert.ok(db.prepare('SELECT 1 FROM server_encrypted_vaults WHERE user_id=?').get(guestId));
@@ -63,16 +77,16 @@ try {
   const adoptedVault=await adopted.json(); assert.equal(JSON.parse(Buffer.from(adoptedVault.envelope.ciphertext,'base64url')).tasks[0].title,marker);
   const copied=await request(`/api/vault/attachments/${fileId}`,{headers:{cookie:accountCookie}}); assert.deepEqual(Buffer.from(await copied.arrayBuffer()),bytes);
   assert.ok(db.prepare('SELECT 1 FROM server_encrypted_vaults WHERE user_id=?').get(guestId));
-  assert.ok(!(await readFile(join(data,'khutwa.sqlite'))).includes(Buffer.from(marker)));
+  assert.ok(!(await readFile(join(data,dbName))).includes(Buffer.from(marker)));
   // A locked OTP must not establish a session, even if its code is correct.
   const email='test@example.invalid', code='123456';
   const codeHash=createHmac('sha256',otpSecret).update(email+'\0'+code).digest('hex');
   const challenge=()=>db.prepare('INSERT INTO auth_challenges(email,code_hash,created_at,expires_at,attempts) VALUES(?,?,?,?,?)');
   challenge().run(email,codeHash,Date.now(),Date.now()+60000,5);
-  const verify=()=>request('/verify-code',{method:'POST',redirect:'manual',headers:{origin,cookie:`khutwa_pending_email=${email}`,'content-type':'application/x-www-form-urlencoded'},body:`code=${code}`});
-  let result=await verify(); assert.ok(!result.headers.get('set-cookie')?.includes('khutwa_session='));
+  const verify=()=>request('/verify-code',{method:'POST',redirect:'manual',headers:{origin,cookie:`${legacyMode?'khutwa_pending_email':'app79a_pending_email'}=${email}`,'content-type':'application/x-www-form-urlencoded'},body:`code=${code}`});
+  let result=await verify(); assert.ok(!result.headers.get('set-cookie')?.includes('app79a_session='));
   challenge().run(email,codeHash,Date.now(),Date.now()+60000,4);
-  result=await verify(); assert.ok(result.headers.get('set-cookie')?.includes('khutwa_session='));
+  result=await verify(); assert.ok(result.headers.get('set-cookie')?.includes('app79a_session='));
 
   // Failed verification of a migrated file must leave legacy data untouched.
   const legacyTask=randomUUID(), legacyFile=randomUUID(), legacyKey=`attachments/${randomUUID()}`;
@@ -93,8 +107,19 @@ try {
   assert.equal((await finalize()).status,200);
   assert.ok(db.prepare('SELECT 1 FROM activity WHERE id=?').get(otherActivity));
   assert.equal(db.prepare('SELECT 1 FROM tasks WHERE id=?').get(legacyTask),undefined);
+  const sessionHash=createHash('sha256').update(session).digest('hex');
+  const secondSession=randomBytes(32).toString('hex'), secondHash=createHash('sha256').update(secondSession).digest('hex');
+  db.prepare('INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').run(secondHash,userId,Date.now()+60000);
+  const logoutCookie=accountCookie+'; '+(legacyMode?'app79a_session=':'khutwa_session=')+secondSession;
+  assert.equal((await request('/signout-with-chatgpt',{redirect:'manual',headers:{cookie:logoutCookie}})).status,303);
+  assert.ok(db.prepare('SELECT 1 FROM auth_sessions WHERE token_hash=?').get(sessionHash));
+  assert.equal((await request('/signout-with-chatgpt',{method:'POST',headers:{cookie:logoutCookie,origin:'https://attacker.invalid'}})).status,403);
+  assert.ok(db.prepare('SELECT 1 FROM auth_sessions WHERE token_hash=?').get(sessionHash));
+  assert.equal((await request('/signout-with-chatgpt',{method:'POST',headers:{cookie:logoutCookie,origin}})).status,204);
+  assert.equal(db.prepare('SELECT 1 FROM auth_sessions WHERE token_hash=?').get(sessionHash),undefined);
+  assert.equal(db.prepare('SELECT 1 FROM auth_sessions WHERE token_hash=?').get(secondHash),undefined);
   db.close();
-  console.log('Security integration checks passed.');
+  console.log(`Security integration checks passed (${legacyMode ? 'legacy' : '79A'} configuration).`);
 } finally {
   if (server && server.exitCode === null && server.signalCode === null) {
     server.kill();

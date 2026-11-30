@@ -155,12 +155,20 @@ export function sites({ mockAuth = true } = {}): Plugin {
           return;
         }
 
-        response.statusCode = request.method === "POST" ? 303 : 302;
+        if (signOut && request.method === "GET") {
+          response.statusCode = 303;
+          response.setHeader("Location", "/");
+          response.setHeader("Cache-Control", "private, no-store");
+          response.end();
+          return;
+        }
+        if (signOut && request.headers.origin !== url.origin) {
+          respond(response, 403);
+          return;
+        }
+        response.statusCode = signOut ? 204 : 302;
         response.setHeader("Cache-Control", "private, no-store");
-        response.setHeader(
-          "Location",
-          safeReturn(url.searchParams.get("return_to")),
-        );
+        if (!signOut) response.setHeader("Location", safeReturn(url.searchParams.get("return_to")));
         response.setHeader(
           "Set-Cookie",
           `${localCookieName}=${signIn ? "1" : ""}; Path=/; ${

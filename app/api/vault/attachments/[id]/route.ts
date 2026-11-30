@@ -1,3 +1,4 @@
+import { appConfig } from '@/lib/runtime-config';
 import { env } from '@/lib/selfhost-storage';
 import { decryptUserAttachment, encryptUserAttachment } from '@/lib/server-encryption';
 import { getChatGPTUser } from '../../../../chatgpt-auth';
@@ -11,7 +12,7 @@ async function ensureTable() {
     created_at INTEGER NOT NULL, PRIMARY KEY(owner_id,id)
   )`).run();
 }
-function sameOrigin(request: Request) { const origin = request.headers.get('origin'); return !!origin && origin === process.env.KHUTWA_ORIGIN; }
+function sameOrigin(request: Request) { const origin = request.headers.get('origin'); return !!origin && origin === appConfig('ORIGIN'); }
 
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getChatGPTUser();

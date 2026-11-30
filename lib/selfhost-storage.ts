@@ -1,6 +1,7 @@
+import { appConfig } from '@/lib/runtime-config';
 import 'server-only';
 import { DatabaseSync } from 'node:sqlite';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { mkdir, rename, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -9,8 +10,11 @@ import { pipeline } from 'node:stream/promises';
 
 // The D1 compatibility surface used by this application. Batch operations are
 // synchronous transactions, so another request cannot interleave statements.
-const dataDir = resolve(/* turbopackIgnore: true */ process.env.KHUTWA_DATA_DIR || '/data');
-const dbPath = join(dataDir, 'khutwa.sqlite');
+const dataDir = resolve(/* turbopackIgnore: true */ appConfig('DATA_DIR') || '/data');
+const currentDbPath = join(dataDir, '79a.sqlite');
+const legacyDbPath = join(dataDir, 'khutwa.sqlite');
+if (existsSync(currentDbPath) && existsSync(legacyDbPath)) throw new Error('ambiguous_database_path');
+const dbPath = existsSync(legacyDbPath) ? legacyDbPath : currentDbPath;
 type Params = (string | number | null | Uint8Array)[];
 class Statement {
   constructor(private db: DatabaseSync, private sql: string, private params: Params = []) {}
@@ -77,5 +81,5 @@ class Bucket {
   }
   async delete(key: string) { await rm(objectPath(key), { force: true }); }
 }
-const globalStorage = globalThis as typeof globalThis & { khutwaStorage?: { DB: Database; BUCKET: Bucket } };
-export const env = globalStorage.khutwaStorage ??= { DB: new Database(), BUCKET: new Bucket() };
+const globalStorage = globalThis as typeof globalThis & { app79aStorage?: { DB: Database; BUCKET: Bucket } };
+export const env = globalStorage.app79aStorage ??= { DB: new Database(), BUCKET: new Bucket() };

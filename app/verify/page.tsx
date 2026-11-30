@@ -1,9 +1,10 @@
+import { readSessionCookie } from '@/app/lib/session-cookies';
 import { cookies } from 'next/headers';
 import { safeReturnPath } from '../chatgpt-auth';
 export const dynamic = 'force-dynamic';
 export default async function Verify({searchParams}:{searchParams:Promise<{email?:string; return_to?:string; error?:string}>}) {
  const q=await searchParams;
- const email=(await cookies()).get('khutwa_pending_email')?.value;
+ const email=readSessionCookie(await cookies(), 'pending_email');
  return <main className="auth-page"><section className="auth-card" aria-labelledby="auth-title">
   <a className="auth-brand" href="/" aria-label="حصى">حصى</a>
   <h1 className="auth-title" id="auth-title">رمز التحقق</h1>

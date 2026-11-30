@@ -1,12 +1,12 @@
+import { appConfig } from '@/lib/runtime-config';
 import 'server-only';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const KEK_ENV = 'KHUTWA_KEY_ENCRYPTION_KEY';
-const KEY_DB_ENV = 'KHUTWA_KEY_DB_PATH';
-const DEFAULT_KEY_DB = '/keys/khutwa-keys.sqlite';
+const DEFAULT_KEY_DB = '/keys/79a-keys.sqlite';
+const LEGACY_KEY_DB = '/keys/khutwa-keys.sqlite';
 const NONCE_BYTES = 12;
 const TAG_BYTES = 16;
 const AAD_PREFIX = '79a.a7sn.com/hasi/server-encryption/v1';
@@ -21,7 +21,7 @@ const unb64 = (value: string) => {
 };
 
 function masterKey() {
-  const encoded = process.env[KEK_ENV] || '';
+  const encoded = appConfig('KEY_ENCRYPTION_KEY') || '';
   let key: Buffer;
   try { key = Buffer.from(encoded, 'base64'); } catch { throw new Error('server_key_unavailable'); }
   if (key.length !== 32 || key.toString('base64').replace(/=+$/g, '') !== encoded.replace(/=+$/g, '')) throw new Error('server_key_unavailable');
@@ -30,7 +30,9 @@ function masterKey() {
 
 function database() {
   if (keyDb) return keyDb;
-  const path = resolve(/* turbopackIgnore: true */ process.env[KEY_DB_ENV] || DEFAULT_KEY_DB);
+  const configuredPath = appConfig('KEY_DB_PATH');
+  if (!configuredPath && existsSync(DEFAULT_KEY_DB) && existsSync(LEGACY_KEY_DB)) throw new Error('ambiguous_key_database_path');
+  const path = resolve(/* turbopackIgnore: true */ configuredPath || (existsSync(LEGACY_KEY_DB) ? LEGACY_KEY_DB : DEFAULT_KEY_DB));
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   keyDb = new DatabaseSync(path);
   keyDb.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;');

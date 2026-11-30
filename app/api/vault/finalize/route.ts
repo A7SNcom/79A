@@ -1,3 +1,4 @@
+import { appConfig } from '@/lib/runtime-config';
 import { env } from '@/lib/selfhost-storage';
 import { decryptUserAttachment } from '@/lib/server-encryption';
 import { getChatGPTUser } from '../../../chatgpt-auth';
@@ -23,7 +24,7 @@ async function ensureTables() {
 export async function POST(request: Request) {
   const user = await getChatGPTUser();
   if (!user) return reply({ error: 'unauthorized' }, 401);
-  if (!request.headers.get('origin') || request.headers.get('origin') !== process.env.KHUTWA_ORIGIN || !validPost(request)) return reply({ error: 'invalid' }, 403);
+  if (!request.headers.get('origin') || request.headers.get('origin') !== appConfig('ORIGIN') || !validPost(request)) return reply({ error: 'invalid' }, 403);
   try {
     const body = await request.json() as { confirm?: unknown; revision?: unknown };
     if (body.confirm !== 'I_HAVE_VERIFIED_MY_ENCRYPTED_VAULT' || !Number.isSafeInteger(body.revision)) return reply({ error: 'confirmation_required' }, 400);

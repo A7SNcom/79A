@@ -24,7 +24,7 @@ export async function POST(request:Request){
   if(body.jsonrpc!=='2.0'||typeof body.method!=='string')return Response.json({jsonrpc:'2.0',id,error:{code:-32600,message:'Invalid Request'}},{status:400});
   if(body.method.startsWith('notifications/'))return new Response(null,{status:202});
   if(body.method==='server/discover')return result({supportedVersions:['2026-07-28'],capabilities:{tools:{}}});
-  if(body.method==='initialize')return result({protocolVersion:'2026-07-28',capabilities:{tools:{}},serverInfo:{name:'khutwa-tasks',version:'1.0.0'}});
+  if(body.method==='initialize')return result({protocolVersion:'2026-07-28',capabilities:{tools:{}},serverInfo:{name:'79a-tasks',version:'1.0.0'}});
   if(body.method==='ping')return result({});
   if(body.method==='tools/list')return result({tools});
   if(body.method==='tools/call'){

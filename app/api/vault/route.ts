@@ -1,3 +1,5 @@
+import { readSessionCookie } from '@/app/lib/session-cookies';
+import { appConfig } from '@/lib/runtime-config';
 import { createHash, randomUUID } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { env } from '@/lib/selfhost-storage';
@@ -20,7 +22,7 @@ async function ensureTable() {
 }
 
 async function adoptGuestVault(accountId: string) {
-  const guestToken = (await cookies()).get('khutwa_guest')?.value;
+  const guestToken = readSessionCookie(await cookies(), 'guest');
   if (!guestToken || !/^[a-f0-9]{64}$/.test(guestToken)) return;
   const guestId = `guest_${createHash('sha256').update(guestToken).digest('hex')}`;
   const account = await env.DB!.prepare(`SELECT 1 AS present FROM ${TABLE} WHERE user_id=?`).bind(accountId).first();
@@ -101,7 +103,7 @@ export async function PUT(request: Request) {
   const user = await getChatGPTUser();
   if (!user) return reply({ error: 'unauthorized' }, 401);
   const origin = request.headers.get('origin');
-  if (!validPost(request) || !origin || origin !== process.env.KHUTWA_ORIGIN) return reply({ error: 'invalid' }, 403);
+  if (!validPost(request) || !origin || origin !== appConfig('ORIGIN')) return reply({ error: 'invalid' }, 403);
   const length = Number(request.headers.get('content-length'));
   if (!Number.isSafeInteger(length) || length <= 0 || length > MAX_VAULT_BYTES) return reply({ error: 'size_limit' }, 413);
   try {

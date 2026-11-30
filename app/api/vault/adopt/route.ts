@@ -1,3 +1,5 @@
+import { readSessionCookie } from '@/app/lib/session-cookies';
+import { appConfig } from '@/lib/runtime-config';
 import { createHash } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { env } from '@/lib/selfhost-storage';
@@ -21,10 +23,10 @@ export async function POST(request: Request) {
   if (!user) return reply({ error: 'unauthorized' }, 401);
   if (user.isGuest) return reply({ error: 'account_required' }, 401);
   const origin = request.headers.get('origin');
-  if (!validPost(request) || !origin || origin !== process.env.KHUTWA_ORIGIN) return reply({ error: 'invalid' }, 403);
+  if (!validPost(request) || !origin || origin !== appConfig('ORIGIN')) return reply({ error: 'invalid' }, 403);
   try {
     await ensureTables();
-    const guestToken = (await cookies()).get('khutwa_guest')?.value;
+    const guestToken = readSessionCookie(await cookies(), 'guest');
     if (!guestToken || !/^[a-f0-9]{64}$/.test(guestToken)) return reply({ error: 'guest_vault_not_found' }, 404);
     const guestId = `guest_${createHash('sha256').update(guestToken).digest('hex')}`;
     const guest = await env.DB!.prepare('SELECT envelope FROM encrypted_vaults WHERE user_id=?').bind(guestId)

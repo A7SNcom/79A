@@ -1,8 +1,9 @@
+import { appConfig } from '@/lib/runtime-config';
 import 'server-only';
 import {createHmac,timingSafeEqual} from 'node:crypto';
 export type MigrationTicket={uid:string,email:string,nonce:string,exp:number};
 export function verifyMigrationTicket(ticket:string):MigrationTicket|null {
- const secret=process.env.KHUTWA_MIGRATION_BRIDGE_SECRET;
+ const secret=appConfig('MIGRATION_BRIDGE_SECRET');
  if(!secret || secret.length<32 || ticket.length>2048)return null;
  const parts=ticket.split('.');if(parts.length!==2 || !parts.every(x=>/^[A-Za-z0-9_-]+$/.test(x)))return null;
  const mac=createHmac('sha256',secret).update(parts[0]).digest();let received:Buffer;
