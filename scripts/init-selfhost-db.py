@@ -18,6 +18,7 @@ fd, temporary = tempfile.mkstemp(prefix='.hasa-init-', dir=target.parent)
 os.close(fd)
 try:
     with sqlite3.connect(temporary) as db:
+        # Apply the shipped migrations only to a new, isolated database.
         for migration in sorted((source / 'drizzle').glob('[0-9][0-9][0-9][0-9]_*.sql')):
             db.executescript(migration.read_text(encoding='utf-8'))
         db.executescript('''
