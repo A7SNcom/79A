@@ -23,17 +23,24 @@ try {
   await cp('.next/static', '.next/standalone/.next/static', {recursive:true});
   const otpSecret = randomBytes(32).toString('hex');
   const prefix = legacyMode ? 'KHUTWA_' : 'APP79A_';
-  const settings = Object.fromEntries(Object.entries({ORIGIN:origin, DATA_DIR:data, KEY_DB_PATH:join(dir,'keys.sqlite'), KEY_ENCRYPTION_KEY:randomBytes(32).toString('base64'), OTP_SECRET:otpSecret}).map(([key,value])=>[prefix+key,value]));
+  const settings = Object.fromEntries(Object.entries({ORIGIN:origin, DATA_DIR:data, KEY_DB_PATH:join(dir,'keys.sqlite'), KEY_ENCRYPTION_KEY:randomBytes(32).toString('base64'), OTP_SECRET:otpSecret, CLIENT_IP_HEADER:'x-79a-client-ip'}).map(([key,value])=>[prefix+key,value]));
   server = spawn(process.execPath, ['.next/standalone/server.js'], { env: { ...process.env, NODE_ENV:'production', HOSTNAME:'127.0.0.1', PORT:String(port), ...settings }, stdio:'ignore' });
   let ready = false;
   for (let i=0; i<100; i++) { try { await fetch(origin); ready=true; break; } catch { await new Promise(resolve=>setTimeout(resolve,100)); } }
   assert.ok(ready, 'test server did not start');
-  const request = (path, init={}) => fetch(origin+path, init);
+  const request = (path, init={}) => {
+    const headers = new Headers(init.headers);
+    if (!headers.has('x-79a-client-ip')) headers.set('x-79a-client-ip','192.0.2.42');
+    return fetch(origin+path, {...init, headers});
+  };
   const page = await request('/'); assert.equal(page.status, 200);
   assert.equal(page.headers.get('x-content-type-options'),'nosniff');
   assert.equal(page.headers.get('x-frame-options'),'DENY');
   assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
   assert.equal((await request('/api/vault')).status,401);
+  assert.equal((await fetch(origin+'/api/guest-session',{method:'POST',headers:{origin}})).status,429);
+  for (let i=0;i<3;i++) assert.equal((await request('/login',{method:'POST',headers:{origin,'content-type':'application/x-www-form-urlencoded'},body:'email=invalid'})).status,400);
+  assert.equal((await request('/login',{method:'POST',headers:{origin,'content-type':'application/x-www-form-urlencoded'},body:'email=invalid'})).status,429);
   const oldIcon = await request('/icons/hasa-stone-v4-192.png', {redirect:'manual'});
   assert.equal(oldIcon.status,307);
   assert.equal(oldIcon.headers.get('location'),'/icons/79a-stone-v4-192.png');
@@ -62,6 +69,9 @@ try {
   const token=cookie.split('=')[1], guestId='guest_'+createHash('sha256').update(token).digest('hex');
   const db=new DatabaseSync(join(data,dbName));
   const row=db.prepare('SELECT object_key FROM server_encrypted_attachments WHERE owner_id=? AND id=?').get(guestId,fileId);
+  db.prepare('UPDATE server_encrypted_attachments SET size=? WHERE owner_id=? AND id=?').run(1024*1024*1024,guestId,fileId);
+  assert.equal((await request(`/api/vault/attachments/${randomUUID()}`,{method:'PUT',headers:{cookie,origin,'content-type':'application/octet-stream'},body:Buffer.from('x')})).status,413);
+  db.prepare('UPDATE server_encrypted_attachments SET size=? WHERE owner_id=? AND id=?').run(bytes.length,guestId,fileId);
   const file=join(data,row.object_key), saved=file+'.saved';
   assert.ok(!(await readFile(file)).includes(bytes));
   const session=randomBytes(32).toString('hex'), userId=`test_${randomUUID()}`;

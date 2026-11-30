@@ -16,7 +16,7 @@ Requires Node.js 22.13+, Corepack, pnpm, Python 3, Docker Compose, HTTPS, and ou
    python3 scripts/init-selfhost-db.py "$APP79A_DATA_DIR/79a.sqlite"
    ```
 
-4. Build and start, then place an HTTPS reverse proxy in front of `127.0.0.1:3000`. Apply per-client rate limits to login and verification at the trusted proxy:
+4. Build and start, then place an HTTPS reverse proxy in front of `127.0.0.1:3000`. Apply per-client rate limits at the trusted proxy. Optionally set `APP79A_CLIENT_IP_HEADER` to a header the proxy overwrites with the client IP. Uploads are limited to 1 GiB per account and retain 512 MiB of free disk:
 
    ```sh
    corepack pnpm install --frozen-lockfile

@@ -1,4 +1,5 @@
 import { appConfig } from '@/lib/runtime-config';
+import { requestLimit } from '@/lib/request-throttle';
 import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { env } from '@/lib/selfhost-storage';
@@ -8,6 +9,7 @@ export const dynamic = 'force-dynamic';
 export async function POST(request: Request) {
  const origin=appConfig('ORIGIN'), pepper=appConfig('OTP_SECRET');
  if (!origin || request.headers.get('origin')!==origin) return new Response('Forbidden',{status:403});
+ if (!requestLimit(request,'login-minute',3,60000) || !requestLimit(request,'login-day',20,86400000)) return new Response('Too many requests',{status:429,headers:{'Cache-Control':'no-store'}});
  if (!pepper || pepper.length<32) return new Response('Email service unavailable',{status:503});
  const form=await request.formData(), email=String(form.get('email')||'').trim().toLowerCase().slice(0,254), returnTo=safeReturnPath(String(form.get('return_to')||'/'));
  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return new Response('Invalid request',{status:400});

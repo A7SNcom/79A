@@ -3,6 +3,7 @@ import { appConfig } from '@/lib/runtime-config';
 import { createHash, randomUUID } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { env } from '@/lib/selfhost-storage';
+import { acquireUpload } from '@/lib/upload-guard';
 import { decryptUserAttachment, decryptUserVault, encryptUserAttachment, encryptUserVault, isManagedVaultData } from '@/lib/server-encryption';
 import { getChatGPTUser } from '../../chatgpt-auth';
 import { reply, validPost } from '../../lib/collaboration';
@@ -106,6 +107,8 @@ export async function PUT(request: Request) {
   if (!validPost(request) || !origin || origin !== appConfig('ORIGIN')) return reply({ error: 'invalid' }, 403);
   const length = Number(request.headers.get('content-length'));
   if (!Number.isSafeInteger(length) || length <= 0 || length > MAX_VAULT_BYTES) return reply({ error: 'size_limit' }, 413);
+  const release = await acquireUpload(length, 'vault');
+  if (!release) return reply({ error: 'storage_busy_or_full' }, 503);
   try {
     const body = await request.json() as { envelope?: unknown; revision?: unknown } | null;
     if (!body || Object.keys(body).sort().join(',') !== 'envelope,revision' || !Number.isSafeInteger(body.revision) || Number(body.revision) < 0) return reply({ error: 'invalid' }, 400);
@@ -121,4 +124,5 @@ export async function PUT(request: Request) {
     const row = await env.DB!.prepare(`SELECT revision FROM ${TABLE} WHERE user_id=?`).bind(user.userId).first<{ revision: number }>();
     return reply({ revision: row?.revision ?? 1, updatedAt: now });
   } catch { return reply({ error: 'failed' }, 500); }
+  finally { release(); }
 }
