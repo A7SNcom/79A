@@ -342,8 +342,12 @@ export default function TaskApp({invitationToken,initialHistory=false,isAuthenti
  useEffect(()=>{
   let width=window.innerWidth;
   const resize=()=>{if(window.innerWidth!==width){width=window.innerWidth;if((rail.current&&!rail.current.settling)||(backRail.current&&!backRail.current.settling))cancelSwipe()}};
+  const suspend=()=>{if((rail.current&&!rail.current.settling)||(backRail.current&&!backRail.current.settling))cancelSwipe()};
+  const visibility=()=>{if(document.hidden)suspend()};
   window.addEventListener('resize',resize);
-  return()=>window.removeEventListener('resize',resize);
+  window.addEventListener('blur',suspend);
+  document.addEventListener('visibilitychange',visibility);
+  return()=>{window.removeEventListener('resize',resize);window.removeEventListener('blur',suspend);document.removeEventListener('visibilitychange',visibility)};
  },[]);
  const periodSwipe=path.length===0&&!journalScreen;
  const periodIndicator=useRef<HTMLSpanElement>(null);

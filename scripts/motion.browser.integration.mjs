@@ -152,6 +152,14 @@ try {
     await cdp('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});await new Promise(r=>setTimeout(r,400));
     assert.equal(await evaluate("document.querySelectorAll('.breadcrumbs .crumb').length"),2);
     assert.equal(await evaluate("document.querySelectorAll('.card-flight, .navigation-ghost-layer').length"),0);
+    await cdp('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:500,y:650,id:13}]});
+    await cdp('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:440,y:650,id:13}]});
+    assert.equal(await evaluate("!!document.querySelector('.card-flight')"),true);
+    await evaluate("window.dispatchEvent(new Event('blur'))");await new Promise(r=>setTimeout(r,400));
+    assert.equal(await evaluate("document.querySelectorAll('.breadcrumbs .crumb').length"),2);
+    assert.equal(await evaluate("document.querySelectorAll('.card-flight, .navigation-ghost-layer').length"),0);
+    await cdp('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    console.log('Browser check passed: losing focus cancels an active swipe.');
     await cdp('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:500,y:650,id:8}]});
     await cdp('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:440,y:650,id:8}]});
     assert.equal(await evaluate("!!document.querySelector('.card-flight')"),true);
