@@ -3,6 +3,9 @@ services:
   app79a:
     image: 79a:local
     restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: 512m
+    pids_limit: 128
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

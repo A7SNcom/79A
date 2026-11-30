@@ -2,8 +2,11 @@ import { readSessionCookie } from '@/app/lib/session-cookies';
 import { appConfig } from '@/lib/runtime-config';
 import { createHash, randomUUID } from 'node:crypto';
 import { cookies } from 'next/headers';
+import { NextResponse } from 'next/server';
 import { env } from '@/lib/selfhost-storage';
 import { acquireUpload } from '@/lib/upload-guard';
+import { mergeGuestVault } from '@/lib/merge-guest-vault';
+import type { EncryptedAppData } from '@/app/lib/encrypted-vault-model';
 import { decryptUserAttachment, decryptUserVault, encryptUserAttachment, encryptUserVault, isManagedVaultData } from '@/lib/server-encryption';
 import { getChatGPTUser } from '../../chatgpt-auth';
 import { reply, validPost } from '../../lib/collaboration';
@@ -22,16 +25,30 @@ async function ensureTable() {
   )`).run();
 }
 
-async function adoptGuestVault(accountId: string) {
-  const guestToken = readSessionCookie(await cookies(), 'guest');
-  if (!guestToken || !/^[a-f0-9]{64}$/.test(guestToken)) return;
+async function adoptGuestVault(accountId: string): Promise<{pending: boolean; clearCookie?: string}> {
+  const jar = await cookies();
+  const cookieName = jar.get('app79a_guest')?.value ? 'app79a_guest' : 'khutwa_guest';
+  const guestToken = readSessionCookie(jar, 'guest');
+  if (!guestToken || !/^[a-f0-9]{64}$/.test(guestToken)) return {pending:false};
   const guestId = `guest_${createHash('sha256').update(guestToken).digest('hex')}`;
-  const account = await env.DB!.prepare(`SELECT 1 AS present FROM ${TABLE} WHERE user_id=?`).bind(accountId).first();
-  if (account) return;
+  await env.DB!.prepare('CREATE TABLE IF NOT EXISTS server_guest_adoptions (account_id TEXT NOT NULL, guest_id TEXT NOT NULL, PRIMARY KEY(account_id,guest_id))').run();
+  const completed = await env.DB!.prepare('SELECT 1 FROM server_guest_adoptions WHERE account_id=? AND guest_id=?').bind(accountId,guestId).first();
+  if (completed) return {pending:false,clearCookie:cookieName};
+  const account = await env.DB!.prepare(`SELECT ciphertext,revision FROM ${TABLE} WHERE user_id=?`).bind(accountId).first<{ciphertext:string;revision:number}>();
   const guest = await env.DB!.prepare(`SELECT ciphertext,revision FROM ${TABLE} WHERE user_id=?`).bind(guestId).first<{ciphertext:string;revision:number}>();
-  if (!guest) return;
-  const data = decryptUserVault<unknown>(guestId, JSON.parse(guest.ciphertext));
-  if (!isManagedVaultData(data)) throw new Error('invalid_guest_vault');
+  if (!guest) return {pending:false};
+  const guestData = decryptUserVault<unknown>(guestId, JSON.parse(guest.ciphertext));
+  if (!isManagedVaultData(guestData)) throw new Error('invalid_guest_vault');
+  let data = guestData as EncryptedAppData;
+  if (account) {
+    const existing = decryptUserVault<unknown>(accountId, JSON.parse(account.ciphertext));
+    if (!isManagedVaultData(existing)) throw new Error('invalid_account_vault');
+    const merged = mergeGuestVault(existing as EncryptedAppData, data);
+    // Conflicts leave both vaults untouched and keep the existing account usable.
+    if (!merged) return {pending:true};
+    data = merged;
+  }
+  if (Buffer.byteLength(JSON.stringify(data)) > Math.floor(MAX_VAULT_BYTES * 3 / 4) - 1024) return {pending:true};
   // Copy and verify all files before making the account vault visible. Keep the
   // guest source intact so an interrupted migration can be retried safely.
   await env.DB!.prepare(`CREATE TABLE IF NOT EXISTS ${ATTACHMENTS} (id TEXT NOT NULL,owner_id TEXT NOT NULL,object_key TEXT NOT NULL,size INTEGER NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(owner_id,id))`).run();
@@ -68,8 +85,13 @@ async function adoptGuestVault(accountId: string) {
     if (!matches) throw new Error('guest_attachment_conflict');
   }
   const accountCiphertext = JSON.stringify(encryptUserVault(accountId, data));
-  await env.DB!.prepare(`INSERT OR IGNORE INTO ${TABLE}(user_id,ciphertext,revision,updated_at) VALUES(?,?,1,?)`)
-    .bind(accountId, accountCiphertext, Date.now()).run();
+  const now = Date.now();
+  const write = account
+    ? env.DB!.prepare(`UPDATE ${TABLE} SET ciphertext=?,revision=revision+1,updated_at=? WHERE user_id=? AND revision=? AND EXISTS(SELECT 1 FROM ${TABLE} WHERE user_id=? AND revision=?)`).bind(accountCiphertext,now,accountId,account.revision,guestId,guest.revision)
+    : env.DB!.prepare(`INSERT OR IGNORE INTO ${TABLE}(user_id,ciphertext,revision,updated_at) SELECT ?,?,1,? WHERE EXISTS(SELECT 1 FROM ${TABLE} WHERE user_id=? AND revision=?)`).bind(accountId,accountCiphertext,now,guestId,guest.revision);
+  const result = await env.DB!.batch([write,env.DB!.prepare('INSERT OR IGNORE INTO server_guest_adoptions(account_id,guest_id) SELECT ?,? WHERE changes()>0').bind(accountId,guestId)]);
+  if (!result[0].meta.changes || !result[1].meta.changes) throw new Error('guest_vault_adoption_conflict');
+  return {pending:false,clearCookie:cookieName};
 }
 
 function decodeTransport(value: unknown) {
@@ -91,12 +113,24 @@ export async function GET() {
   if (!user) return reply({ error: 'unauthorized' }, 401);
   try {
     await ensureTable();
-    if (!user.isGuest) await adoptGuestVault(user.userId);
+    let guestDataPending = false;
+    let clearGuestCookie: string | undefined;
+    if (!user.isGuest) {
+      try { const adoption = await adoptGuestVault(user.userId); guestDataPending = adoption.pending; clearGuestCookie = adoption.clearCookie; }
+      catch (error) {
+        // Preserve access to an existing account if a guest copy needs retry.
+        const existing = await env.DB!.prepare(`SELECT 1 FROM ${TABLE} WHERE user_id=?`).bind(user.userId).first();
+        if (!existing) throw error;
+        guestDataPending = true;
+      }
+    }
     const row = await env.DB!.prepare(`SELECT ciphertext,revision,updated_at AS updatedAt FROM ${TABLE} WHERE user_id=?`)
       .bind(user.userId).first<{ ciphertext: string; revision: number; updatedAt: number }>();
     const data = row ? decryptUserVault<unknown>(user.userId, JSON.parse(row.ciphertext)) : null;
     if (data && !isManagedVaultData(data)) return reply({ error: 'invalid_stored_vault' }, 500);
-    return reply({ vaultId: user.userId, isGuest: !!user.isGuest, envelope: data ? encodeTransport(data) : null, revision: row?.revision ?? 0, updatedAt: row?.updatedAt ?? null });
+    const response = NextResponse.json({ vaultId: user.userId, isGuest: !!user.isGuest, guestDataPending, envelope: data ? encodeTransport(data) : null, revision: row?.revision ?? 0, updatedAt: row?.updatedAt ?? null }, {headers:{'Cache-Control':'no-store'}});
+    if (clearGuestCookie && data) response.cookies.set(clearGuestCookie,'',{httpOnly:true,secure:appConfig('ORIGIN')?.startsWith('https://') ?? false,sameSite:'lax',path:'/',maxAge:0});
+    return response;
   } catch { return reply({ error: 'failed' }, 500); }
 }
 

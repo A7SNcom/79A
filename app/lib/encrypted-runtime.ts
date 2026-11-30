@@ -7,7 +7,7 @@ import { recurrenceKey, saudiDate } from './recurrence';
 
 let nativeFetch: typeof fetch | null = null;
 function baseFetch(input:RequestInfo|URL,init?:RequestInit){if(!nativeFetch)nativeFetch=window.fetch.bind(window);return nativeFetch(input,init)}
-type Snapshot = { vaultId: string; isGuest: boolean; envelope: VaultEnvelope | null; revision: number; updatedAt: number | null };
+type Snapshot = { vaultId: string; isGuest: boolean; guestDataPending?: boolean; envelope: VaultEnvelope | null; revision: number; updatedAt: number | null };
 type LegacyExport = { tasks: VaultTask[]; details: Array<{taskId:string,description:string}>; attachments: Array<{id:string,taskId:string,kind:'file'|'link',name:string,url:string|null,mime:string|null,size:number|null,width:number|null,height:number|null,createdAt:number}>; activity:VaultActivity[]; recurrenceChecks:EncryptedAppData['recurrenceChecks']; journals:Array<{date:string,content:string,updatedAt:number}>; order:Array<{taskId:string,position:number}>; profile:{name:string|null}|null };
 
 type Runtime = { key:CryptoKey; vaultId:string; data:EncryptedAppData; revision:number; queue:Promise<void>; requestQueue:Promise<void>; stopped:boolean };
@@ -101,18 +101,18 @@ async function importLegacyData(vaultId:string,key:CryptoKey,data:EncryptedAppDa
  if(legacy.profile)data.profile={name:legacy.profile.name};else if(isGuest&&!data.profile.name)data.profile={name:'زائر'};
 }
 
-export async function initializeEncryptedVault(vaultId:string,key:CryptoKey):Promise<{data:EncryptedAppData;revision:number}> {
+export async function initializeEncryptedVault(vaultId:string,key:CryptoKey):Promise<{data:EncryptedAppData;revision:number;guestDataPending:boolean}> {
  const response=await baseFetch('/api/vault',{cache:'no-store'});if(!response.ok)throw new Error('vault_read_failed');
  const snapshot=await response.json() as Snapshot;
  let data:EncryptedAppData;
  if(snapshot.envelope){
   data=await decryptVault<EncryptedAppData>(key,snapshot.envelope);assertEncryptedAppData(data);
   const revision=data.legacyDataRetirementPending?await retireLegacyPlaintext(vaultId,key,data,snapshot.revision):snapshot.revision;
-  if(data.legacyDataRetirementPending)return {data,revision};
+  if(data.legacyDataRetirementPending)return {data,revision,guestDataPending:!!snapshot.guestDataPending};
   const legacyResponse=await baseFetch('/api/vault/legacy-export',{cache:'no-store'});
   if(!legacyResponse.ok)throw new Error('legacy_export_failed');
   const legacy=await legacyResponse.json() as LegacyExport;
-  if(!hasLegacyData(legacy))return {data,revision};
+  if(!hasLegacyData(legacy))return {data,revision,guestDataPending:!!snapshot.guestDataPending};
   await importLegacyData(vaultId,key,data,legacy,false);
   data.legacyDataRetirementPending=true;
   const envelope=await encryptVault(key,data);
@@ -120,7 +120,7 @@ export async function initializeEncryptedVault(vaultId:string,key:CryptoKey):Pro
   if(!save.ok)throw new Error('vault_legacy_merge_failed');
   const saved=await save.json() as {revision:number;updatedAt:number};
   const finalRevision=await retireLegacyPlaintext(vaultId,key,data,saved.revision);
-  return {data,revision:finalRevision};
+  return {data,revision:finalRevision,guestDataPending:!!snapshot.guestDataPending};
  }
  const legacyResponse=await baseFetch('/api/vault/legacy-export',{cache:'no-store'});
  if(!legacyResponse.ok)throw new Error('legacy_export_failed');
@@ -133,7 +133,7 @@ export async function initializeEncryptedVault(vaultId:string,key:CryptoKey):Pro
  if(!save.ok)throw new Error('vault_initial_save_failed');
  const saved=await save.json() as {revision:number;updatedAt:number};
  const finalRevision=await retireLegacyPlaintext(vaultId,key,data,saved.revision);
- return {data,revision:finalRevision};
+ return {data,revision:finalRevision,guestDataPending:!!snapshot.guestDataPending};
 }
 
 function log(data:EncryptedAppData,task:VaultTask,action:string,beforeValue:string|null=null,afterValue:string|null=null){
