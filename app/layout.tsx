@@ -1,0 +1,6 @@
+import type { Metadata, Viewport } from 'next';
+import './globals.css';
+import AppScrollbars from './components/app-scrollbars';
+export const metadata: Metadata = {title:'حصى',description:'المهام والخطوات',manifest:'/hasa-stone-v4-manifest.webmanifest',appleWebApp:{capable:true,statusBarStyle:'black',title:'حصى'},icons:{icon:[{url:'/icons/hasa-stone-v4-192.png',sizes:'192x192',type:'image/png'},{url:'/icons/hasa-stone-v4-512.png',sizes:'512x512',type:'image/png'}],apple:[{url:'/icons/hasa-stone-v4-180.png',sizes:'180x180',type:'image/png'}]}};
+export const viewport: Viewport = {width:'device-width',initialScale:1,viewportFit:'cover',themeColor:'#101214'};
+export default function RootLayout({children}:{children:React.ReactNode}) {return <html lang="ar" dir="rtl" data-overlayscrollbars-initialize=""><body data-overlayscrollbars-initialize=""><svg className="stone-definitions" width="0" height="0" aria-hidden="true" focusable="false"><defs><linearGradient id="stone-soft-inset" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#000000" stopOpacity=".12"/><stop offset=".4" stopColor="#000000" stopOpacity=".05"/><stop offset="1" stopColor="#000000" stopOpacity="0"/></linearGradient></defs></svg><AppScrollbars/>{children}</body></html>}

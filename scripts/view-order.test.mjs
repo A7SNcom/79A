@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
+const module={exports:{}};
+const source=ts.transpileModule(fs.readFileSync('app/lib/view-order.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+vm.runInNewContext(source,{module,exports:module.exports,Date});
+const {weekBounds,isViewId,VIEW_IDS}=module.exports;
+const same=(actual,expected)=>assert.equal(JSON.stringify(actual),JSON.stringify(expected));
+same(weekBounds('2026-11-08'),{start:'2026-11-08',end:'2026-11-14'});
+same(weekBounds('2027-01-01'),{start:'2026-12-27',end:'2027-01-02'});
+same(weekBounds('2024-02-29'),{start:'2024-02-25',end:'2024-03-02'});
+assert.equal(isViewId(VIEW_IDS.today),true);assert.equal(isViewId(VIEW_IDS.week),true);assert.equal(isViewId('__view_month__'),false);
+console.log('PASS: Sunday–Saturday weeks across month, leap-year and year boundaries; view IDs');

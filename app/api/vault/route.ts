@@ -1,0 +1,104 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { cookies } from 'next/headers';
+import { env } from '@/lib/selfhost-storage';
+import { decryptUserAttachment, decryptUserVault, deleteUserDataKey, encryptUserAttachment, encryptUserVault, isManagedVaultData } from '@/lib/server-encryption';
+import { getChatGPTUser } from '../../chatgpt-auth';
+import { reply, validPost } from '../../lib/collaboration';
+
+export const dynamic = 'force-dynamic';
+const MAX_VAULT_BYTES = 40 * 1024 * 1024;
+const TABLE = 'server_encrypted_vaults';
+const ATTACHMENTS = 'server_encrypted_attachments';
+
+async function ensureTable() {
+  await env.DB!.prepare(`CREATE TABLE IF NOT EXISTS ${TABLE} (
+    user_id TEXT PRIMARY KEY NOT NULL,
+    ciphertext TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`).run();
+}
+
+async function adoptGuestVault(accountId: string) {
+  const guestToken = (await cookies()).get('khutwa_guest')?.value;
+  if (!guestToken || !/^[a-f0-9]{64}$/.test(guestToken)) return;
+  const guestId = `guest_${createHash('sha256').update(guestToken).digest('hex')}`;
+  const account = await env.DB!.prepare(`SELECT 1 AS present FROM ${TABLE} WHERE user_id=?`).bind(accountId).first();
+  if (account) return;
+  const guest = await env.DB!.prepare(`SELECT ciphertext,revision FROM ${TABLE} WHERE user_id=?`).bind(guestId).first<{ciphertext:string;revision:number}>();
+  if (!guest) return;
+  const data = decryptUserVault<unknown>(guestId, JSON.parse(guest.ciphertext));
+  if (!isManagedVaultData(data)) throw new Error('invalid_guest_vault');
+  const accountCiphertext = JSON.stringify(encryptUserVault(accountId, data));
+  await env.DB!.prepare(`INSERT OR IGNORE INTO ${TABLE}(user_id,ciphertext,revision,updated_at) VALUES(?,?,1,?)`).bind(accountId, accountCiphertext, Date.now()).run();
+  const migrated = await env.DB!.prepare(`SELECT 1 AS present FROM ${TABLE} WHERE user_id=?`).bind(accountId).first();
+  if (!migrated) throw new Error('guest_vault_adoption_failed');
+  await env.DB!.prepare(`CREATE TABLE IF NOT EXISTS ${ATTACHMENTS} (id TEXT NOT NULL,owner_id TEXT NOT NULL,object_key TEXT NOT NULL,size INTEGER NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(owner_id,id))`).run();
+  const rows = await env.DB!.prepare(`SELECT id,object_key,size FROM ${ATTACHMENTS} WHERE owner_id=?`).bind(guestId).all<{id:string;object_key:string;size:number}>();
+  for (const row of rows.results) {
+    const object = await env.BUCKET!.get(row.object_key);
+    if (!object) throw new Error('guest_attachment_missing');
+    const clear = decryptUserAttachment(guestId, row.id, new Uint8Array(await object.arrayBuffer()));
+    const cipher = encryptUserAttachment(accountId, row.id, clear);
+    clear.fill(0);
+    const newObjectKey = `attachments/${randomUUID()}`;
+    await env.BUCKET!.put(newObjectKey, new Blob([cipher]).stream() as ReadableStream, {httpMetadata:{contentType:'application/octet-stream'}});
+    await env.DB!.prepare(`INSERT OR IGNORE INTO ${ATTACHMENTS}(id,owner_id,object_key,size,created_at) SELECT id,?, ?,size,created_at FROM ${ATTACHMENTS} WHERE owner_id=? AND id=?`).bind(accountId,newObjectKey,guestId,row.id).run();
+    await env.DB!.prepare(`DELETE FROM ${ATTACHMENTS} WHERE owner_id=? AND id=?`).bind(guestId,row.id).run();
+    await env.BUCKET!.delete(row.object_key).catch(()=>{});
+  }
+  await env.DB!.prepare(`DELETE FROM ${TABLE} WHERE user_id=?`).bind(guestId).run();
+  deleteUserDataKey(guestId);
+}
+
+function decodeTransport(value: unknown) {
+  if (!value || typeof value !== 'object') throw new Error('invalid_payload');
+  const envelope = value as Record<string, unknown>;
+  if (envelope.version !== 1 || typeof envelope.ciphertext !== 'string' || !/^[A-Za-z0-9_-]+$/.test(envelope.ciphertext) || envelope.ciphertext.length > MAX_VAULT_BYTES * 1.4) throw new Error('invalid_payload');
+  const bytes = Buffer.from(envelope.ciphertext, 'base64url');
+  if (bytes.length > MAX_VAULT_BYTES || bytes.toString('base64url') !== envelope.ciphertext) throw new Error('invalid_payload');
+  const data = JSON.parse(bytes.toString('utf8')) as unknown;
+  if (!isManagedVaultData(data)) throw new Error('invalid_payload');
+  return data;
+}
+function encodeTransport(data: unknown) {
+  return { version: 1, iv: 'AAAAAAAAAAAAAAAA', ciphertext: Buffer.from(JSON.stringify(data)).toString('base64url') };
+}
+
+export async function GET() {
+  const user = await getChatGPTUser();
+  if (!user) return reply({ error: 'unauthorized' }, 401);
+  try {
+    await ensureTable();
+    if (!user.isGuest) await adoptGuestVault(user.userId);
+    const row = await env.DB!.prepare(`SELECT ciphertext,revision,updated_at AS updatedAt FROM ${TABLE} WHERE user_id=?`)
+      .bind(user.userId).first<{ ciphertext: string; revision: number; updatedAt: number }>();
+    const data = row ? decryptUserVault<unknown>(user.userId, JSON.parse(row.ciphertext)) : null;
+    if (data && !isManagedVaultData(data)) return reply({ error: 'invalid_stored_vault' }, 500);
+    return reply({ vaultId: user.userId, isGuest: !!user.isGuest, envelope: data ? encodeTransport(data) : null, revision: row?.revision ?? 0, updatedAt: row?.updatedAt ?? null });
+  } catch { return reply({ error: 'failed' }, 500); }
+}
+
+export async function PUT(request: Request) {
+  const user = await getChatGPTUser();
+  if (!user) return reply({ error: 'unauthorized' }, 401);
+  const origin = request.headers.get('origin');
+  if (!validPost(request) || !origin || origin !== process.env.KHUTWA_ORIGIN) return reply({ error: 'invalid' }, 403);
+  const length = Number(request.headers.get('content-length'));
+  if (!Number.isSafeInteger(length) || length <= 0 || length > MAX_VAULT_BYTES) return reply({ error: 'size_limit' }, 413);
+  try {
+    const body = await request.json() as { envelope?: unknown; revision?: unknown } | null;
+    if (!body || Object.keys(body).sort().join(',') !== 'envelope,revision' || !Number.isSafeInteger(body.revision) || Number(body.revision) < 0) return reply({ error: 'invalid' }, 400);
+    const data = decodeTransport(body.envelope);
+    await ensureTable();
+    const now = Date.now();
+    const encrypted = JSON.stringify(encryptUserVault(user.userId, data));
+    const result = await env.DB!.prepare(`INSERT INTO ${TABLE}(user_id,ciphertext,revision,updated_at)
+      VALUES(?,?,1,?) ON CONFLICT(user_id) DO UPDATE SET ciphertext=excluded.ciphertext,
+      revision=${TABLE}.revision+1,updated_at=excluded.updated_at WHERE ${TABLE}.revision=?`)
+      .bind(user.userId, encrypted, now, Number(body.revision)).run();
+    if (!result.meta.changes) return reply({ error: 'conflict' }, 409);
+    const row = await env.DB!.prepare(`SELECT revision FROM ${TABLE} WHERE user_id=?`).bind(user.userId).first<{ revision: number }>();
+    return reply({ revision: row?.revision ?? 1, updatedAt: now });
+  } catch { return reply({ error: 'failed' }, 500); }
+}

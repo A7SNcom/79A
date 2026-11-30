@@ -1,0 +1,28 @@
+# Keep HASA_CONFIG_DIR, HASA_DATA_DIR, and HASA_KEYS_DIR outside the source checkout.
+services:
+  hasa:
+    image: hasa:local
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    env_file: ${HASA_CONFIG_DIR:?Set HASA_CONFIG_DIR}/runtime.env
+    environment:
+      KHUTWA_DATA_DIR: /data
+      KHUTWA_KEY_DB_PATH: /keys/khutwa-keys.sqlite
+      KHUTWA_DKIM_KEY_PATH: /run/hasa/dkim-private.pem
+    volumes:
+      - ${HASA_DATA_DIR:?Set HASA_DATA_DIR}:/data
+      - ${HASA_KEYS_DIR:?Set HASA_KEYS_DIR}:/keys
+      - ${HASA_CONFIG_DIR:?Set HASA_CONFIG_DIR}/dkim-private.pem:/run/hasa/dkim-private.pem:ro
+    ports:
+      - 127.0.0.1:3000:3000
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /app/.next/cache:rw,nosuid,uid=1000,gid=1000,size=64m
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/signin-with-chatgpt').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
