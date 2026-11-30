@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
+
+let next=0;const frames=new Map(),timers=new Map();
+const requestAnimationFrame=fn=>{frames.set(++next,fn);return next};
+const cancelAnimationFrame=id=>frames.delete(id);
+const setTimeout=fn=>{timers.set(++next,fn);return next};
+const clearTimeout=id=>timers.delete(id);
+const run=now=>{const callbacks=[...frames.values()];frames.clear();callbacks.forEach(fn=>fn(now))};
+const mod={exports:{}};
+const code=ts.transpileModule(fs.readFileSync('app/components/interactive-progress.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+vm.runInNewContext(code,{module:mod,exports:mod.exports,requestAnimationFrame,cancelAnimationFrame,setTimeout,clearTimeout,Promise,Number,Math});
+const animation=duration=>({currentTime:null,paused:false,effect:{getComputedTiming:()=>({duration})},pause(){this.paused=true}});
+const a=animation(400),b=animation(200),controller=mod.exports.interactiveProgress([a,b]);
+assert.ok(a.paused&&b.paused);controller.seek(.25);assert.equal(a.currentTime,100);assert.equal(b.currentTime,50);
+controller.seek(2);assert.equal(a.currentTime,400);controller.seek(-1);assert.equal(b.currentTime,0);
+controller.seek(.5);const back=controller.settle(false);run(0);run(130);await back;assert.equal(a.currentTime,0);assert.equal(b.currentTime,0);
+const c=animation(400),interrupted=mod.exports.interactiveProgress([c]);interrupted.seek(.5);const pending=interrupted.settle(true);run(0);interrupted.cancel();await pending;assert.equal(frames.size,0);
+const d=animation(400),forward=mod.exports.interactiveProgress([d]);forward.seek(.5);const complete=forward.settle(true);run(0);run(130);await complete;assert.equal(d.currentTime,400);
+const e=animation(400),background=mod.exports.interactiveProgress([e]);background.seek(.25);const stalled=background.settle(true);for(const fn of [...timers.values()])fn();await stalled;assert.equal(e.currentTime,400);assert.equal(frames.size,0);assert.equal(timers.size,0);
+console.log('PASS: interactive animation seeking, reverse, completion, interruption and stalled frames');

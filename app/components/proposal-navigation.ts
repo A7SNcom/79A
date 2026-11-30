@@ -3,7 +3,7 @@ import type {CardFlightSnapshot,SharedNavigation} from './shared-navigation';
 export type NavigationProposal='direct'|'arc'|'spring';
 
 /** One lightweight polygon and one unscaled title travel between real endpoints. */
-export function startCardFlight(before:CardFlightSnapshot,after:CardFlightSnapshot,layer:HTMLElement,variant:NavigationProposal):SharedNavigation{
+export function startCardFlight(before:CardFlightSnapshot,after:CardFlightSnapshot,layer:HTMLElement,variant:NavigationProposal,interactiveAnimations?:Animation[]):SharedNavigation{
  const from=before.surface,to=after.surface,fromLabel=before.labelRect,toLabel=after.labelRect;
  const fromType=before.titleStyle,toType=after.titleStyle;
  const destinationLabel=after.node.querySelector<HTMLElement>('.crumb-text, .task-title');
@@ -29,6 +29,7 @@ export function startCardFlight(before:CardFlightSnapshot,after:CardFlightSnapsh
   const labelTransform=(label:DOMRect,surface:DOMRect)=>`translate3d(${label.right-surface.right}px,${label.top-surface.top}px,0)`;
   animations.push(title.animate([{transform:labelTransform(fromLabel,from.rect),width:`${fromLabel.width}px`,...fromType},{transform:labelTransform(toLabel,to.rect),width:`${toLabel.width}px`,...toType}],options));
   animations.forEach(a=>a.pause());
+  if(interactiveAnimations){interactiveAnimations.push(...animations);return {finished,cancel:clean}}
   frame=requestAnimationFrame(()=>{
    if(cleaned)return;
    const start=document.timeline?.currentTime;

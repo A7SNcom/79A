@@ -13,7 +13,7 @@ class Node{
  setAttribute(name,value){this.attributes.set(name,value)}
  appendChild(child){this.children.push(child);child.parentElement=this;return child}
  remove(){if(this.parentElement)this.parentElement.children=this.parentElement.children.filter(n=>n!==this);this.removed=true}
- animate(frames,options){let resolve;const a={frames,options,finished:new Promise(r=>resolve=r),finish:()=>resolve(),pause(){},play(){},cancel(){this.cancelled=true;resolve()}};this.calls.push(a);animations.push(a);return a}
+ animate(frames,options){let resolve;const a={frames,options,effect:{getComputedTiming:()=>({duration:options.duration})},finished:new Promise(r=>resolve=r),finish:()=>resolve(),pause(){},play(){},cancel(){this.cancelled=true;resolve()}};this.calls.push(a);animations.push(a);return a}
 }
 const body=new Node(),document={body,createElement:()=>new Node(),timeline:{currentTime:100}};
 const cache=new Map();
@@ -32,6 +32,7 @@ assert.equal(applied,1);assert.equal(live.calls[0].frames[0].transform,'translat
 assert.equal(body.children.length,1);assert.equal(body.children[0].children.length,1);checks++;
 animations.forEach(a=>a.finish());await move.finished;assert.equal(body.children.length,0);assert.equal(timers.size,0);checks++;
 const pending=startSharedNavigation(root,()=>{live.rect={...live.rect,left:40,right:340}});pending.cancel();await pending.finished;assert.equal(body.children.length,0);assert.equal(listeners.size,0);checks++;
+const interactive=startSharedNavigation(root,()=>{live.rect={...live.rect,left:80,right:380}},{interactive:true});interactive.seek(.5);assert.equal(live.calls.at(-1).currentTime,matchDuration/2);interactive.cancel();await interactive.finished;assert.equal(body.children.length,0);checks++;
 const bounded=startSharedNavigation(root,()=>{live.rect={...live.rect,left:0,right:300}});for(const fn of [...timers.values()])fn();await bounded.finished;assert.equal(body.children.length,0);checks++;
 reduced=true;const count=animations.length;await startSharedNavigation(root,()=>applied++).finished;assert.equal(animations.length,count);checks++;reduced=false;
 const from=card('task',20,150),to=card('crumb',160,10),layer=new Node();body.appendChild(layer);

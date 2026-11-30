@@ -4,6 +4,7 @@ import {reducedMotion} from './motion';
 import {surfaceOutline} from '../lib/surface-outline';
 import {cloneVisualElement} from '../lib/svg-clone';
 import {startCardFlight} from './proposal-navigation';
+import {interactiveProgress} from './interactive-progress';
 
 export const matchDuration=400;
 export const matchEase='cubic-bezier(.22,1,.36,1)';
@@ -27,8 +28,8 @@ export function useCardSlots(ids:string[],scene:string,prefix:string){
 type TitleStyle=Pick<CSSStyleDeclaration,'fontFamily'|'fontSize'|'fontWeight'|'lineHeight'|'color'>;
 type Snapshot={isTaskCard:boolean,panel:{clone:HTMLElement,rect:DOMRect}|null,node:HTMLElement,rect:DOMRect,clone:HTMLElement,content:HTMLElement|null,contentRect:DOMRect|null,labelRect:DOMRect|null,titleStyle:TitleStyle|null,contentKey:string|undefined,ink:string,surface:{rect:DOMRect,background:string,border:string,radius:string,shadow:string,outline:string}|null};
 export type CardFlightSnapshot=Pick<Snapshot,'node'|'surface'|'labelRect'|'titleStyle'|'isTaskCard'|'clone'|'rect'|'ink'>;
-export type SharedNavigation={finished:Promise<void>,cancel:()=>void};
-type MatchOptions={taskOrigin?:{id:string;rect:DOMRect};mode?:'navigation'|'action',duration?:number,morphTitleId?:string,contentSelector?:string|null,cancelPrevious?:()=>void};
+export type SharedNavigation={finished:Promise<void>,cancel:()=>void;seek?:(value:number)=>void;settle?:(commit:boolean)=>Promise<void>;hasFlight?:boolean};
+type MatchOptions={taskOrigin?:{id:string;rect:DOMRect};mode?:'navigation'|'action',duration?:number,morphTitleId?:string,contentSelector?:string|null,cancelPrevious?:()=>void;interactive?:boolean};
 function visualClone(node:HTMLElement){
  const clone=cloneVisualElement(node);
  const values=node.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>('input,textarea');
@@ -83,8 +84,9 @@ export function startSharedNavigation(root:HTMLElement,update:()=>void,options:M
  const animations:Animation[]=[],ghosts:HTMLElement[]=[],flights:SharedNavigation[]=[];
  const layer=document.createElement('div');layer.className='navigation-ghost-layer';layer.setAttribute('aria-hidden','true');layer.inert=true;document.body.appendChild(layer);
  let cleaned=false;let frame:number|undefined;let timer:ReturnType<typeof setTimeout>|undefined;let resolveFinished:()=>void=()=>{};
+ let progress:ReturnType<typeof interactiveProgress>|undefined;
  const finished=new Promise<void>(resolve=>{resolveFinished=resolve});
- const clean=()=>{if(cleaned)return;cleaned=true;clearTimeout(timer);if(frame!==undefined)cancelAnimationFrame(frame);flights.forEach(flight=>flight.cancel());animations.forEach(a=>a.cancel());ghosts.forEach(node=>node.remove());layer.remove();window.removeEventListener('resize',clean);resolveFinished()};
+ const clean=()=>{if(cleaned)return;cleaned=true;progress?.cancel();clearTimeout(timer);if(frame!==undefined)cancelAnimationFrame(frame);flights.forEach(flight=>flight.cancel());animations.forEach(a=>a.cancel());ghosts.forEach(node=>node.remove());layer.remove();window.removeEventListener('resize',clean);resolveFinished()};
  const play=(node:HTMLElement,frames:Keyframe[],duration=options.duration||matchDuration)=>{
   const a=node.animate(frames,{duration,easing:matchEase,fill:'both'});animations.push(a);
  };
@@ -97,7 +99,7 @@ export function startSharedNavigation(root:HTMLElement,update:()=>void,options:M
    if(old.surface&&next.surface&&old.labelRect&&next.labelRect&&old.titleStyle&&next.titleStyle&&label&&
       old.isTaskCard!==next.isTaskCard){
     cardDestination=next.node;
-    flights.push(startCardFlight(old,next,layer,'direct'));
+    flights.push(startCardFlight(old,next,layer,'direct',options.interactive?animations:undefined));
     continue;
    }
    const origin=options.taskOrigin&&key===`task:${options.taskOrigin.id}`?options.taskOrigin.rect:null;
@@ -148,6 +150,10 @@ export function startSharedNavigation(root:HTMLElement,update:()=>void,options:M
    Object.assign(ghost.style,{position:'absolute',margin:'0',left:`${old.rect.left}px`,top:`${old.rect.top}px`,width:`${old.rect.width}px`,height:`${old.rect.height}px`});
    layer.appendChild(ghost);
    play(ghost,[{opacity:1,transform:'none'},{opacity:0,transform:'translateY(-7px)'}],180);
+  }
+  if(options.interactive){
+   progress=interactiveProgress(animations);
+   return {finished,cancel:clean,seek:value=>progress?.seek(value),settle:commit=>progress?.settle(commit)??Promise.resolve(),hasFlight:flights.length>0};
   }
   // Begin every part of the match on the same document frame.
   animations.forEach(animation=>animation.pause());

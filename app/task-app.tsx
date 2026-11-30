@@ -335,8 +335,16 @@ export default function TaskApp({invitationToken,initialHistory=false,isAuthenti
  <div className="task-main"><div className="task-title-row"><button className="task-title" onClick={()=>openTask(t)}>{t.title}</button>{(!!t.isDaily||!!t.isWeekly)&&<span className="task-repeat-meta"><span>{t.isDaily?'يومية':'أسبوعية'}</span>{!!t.isDaily&&!t.isNote&&<DailyCompletion task={t} today={today}/>}</span>}</div>{(t.startDate||t.dueDate)&&<button className="task-dates" onClick={()=>openTask(t)} aria-label={`تواريخ المهمة${t.startDate?'، البداية '+dateLabel(t.startDate):''}${t.dueDate?'، النهاية '+dateLabel(t.dueDate):''}${t.isDaily?'، يومية':t.isWeekly?'، أسبوعية':''}`}>{t.startDate&&<span className="date-chip"><CalendarDays size={14}/><JournalDate date={t.startDate}/></span>}{t.dueDate&&<span className="date-chip"><Flag size={14}/><JournalDate date={t.dueDate}/></span>}</button>}</div></div><div className="card-hitbox" aria-hidden="true" onClick={()=>openTask(t)} onContextMenu={e=>e.preventDefault()}/></article>}
 
  const rail=useRef<{old:PeriodView|null,next:PeriodView|null,ghost:HTMLElement,width:number,sign:number,distance:number,scene:string,settling:boolean,scrollY:number,matches:{node:HTMLElement,target:HTMLElement,source:HTMLElement,dx:number,dy:number}[]}|null>(null);
+ const backRail=useRef<{path:string[];scrollY:number;width:number;distance:number;motion:SharedNavigation;settling:boolean}|null>(null);
+ const backUnavailable=useRef(false);
  const releaseTouchListeners=useRef<(()=>void)|null>(null);
- useEffect(()=>()=>{releaseTouchListeners.current?.();rail.current?.ghost.remove();rail.current?.matches.forEach(match=>match.node.remove())},[]);
+ useEffect(()=>()=>{releaseTouchListeners.current?.();rail.current?.ghost.remove();rail.current?.matches.forEach(match=>match.node.remove());backRail.current?.motion.cancel()},[]);
+ useEffect(()=>{
+  let width=window.innerWidth;
+  const resize=()=>{if(window.innerWidth!==width){width=window.innerWidth;if((rail.current&&!rail.current.settling)||(backRail.current&&!backRail.current.settling))cancelSwipe()}};
+  window.addEventListener('resize',resize);
+  return()=>window.removeEventListener('resize',resize);
+ },[]);
  const periodSwipe=path.length===0&&!journalScreen;
  const periodIndicator=useRef<HTMLSpanElement>(null);
  const periodOrder:readonly (PeriodView|null)[]=[null,...periods];
@@ -422,15 +430,17 @@ export default function TaskApp({invitationToken,initialHistory=false,isAuthenti
   flushSync(()=>setView(next));
   el.inert=true;
   const state=rail.current!;
-  // Match only identical, equally sized cards visible at both endpoints.
-  const targets=new Map(Array.from(el.querySelectorAll<HTMLElement>('[data-motion-id]')).map(node=>[node.dataset.motionId,node]));
-  for(const source of ghost.querySelectorAll<HTMLElement>('[data-motion-id]')){
-   const target=targets.get(source.dataset.motionId);
+  // Preserve the shared heading as well as identical cards across periods.
+  const matchKey=(node:HTMLElement)=>node.dataset.motionId?`task:${node.dataset.motionId}`:node.dataset.sharedKey==='completed-heading'?'completed-heading':undefined;
+  const matchSelector='[data-motion-id], [data-shared-key="completed-heading"]';
+  const targets=new Map(Array.from(el.querySelectorAll<HTMLElement>(matchSelector)).map(node=>[matchKey(node),node]));
+  for(const source of ghost.querySelectorAll<HTMLElement>(matchSelector)){
+   const target=targets.get(matchKey(source));
    if(!target||source.dataset.contentKey!==target.dataset.contentKey)continue;
    const from=source.getBoundingClientRect(),to=target.getBoundingClientRect();
    const targetY=to.top+state.scrollY;
    const visibleBottom=window.innerHeight-dockHeight;
-   if(from.top<0||from.bottom>visibleBottom||targetY<0||targetY+to.height>visibleBottom)continue;
+   if(!from.width||!from.height||!to.width||!to.height||from.top<0||from.bottom>visibleBottom||targetY<0||targetY+to.height>visibleBottom)continue;
    if(Math.abs(from.width-to.width)>1||Math.abs(from.height-to.height)>1)continue;
    const node=cloneVisualElement(source);
    node.removeAttribute('data-motion-id');
@@ -494,9 +504,36 @@ export default function TaskApp({invitationToken,initialHistory=false,isAuthenti
   navigationSwipe.current.cancel();
   releaseTouchListeners.current?.();
   void settleRail(false);
+  void settleBack(false);
+ }
+ function beginBack(){
+  const el=scene.current,old=pathValue.current;
+  if(!el||!old.length||navBusy.current||backUnavailable.current)return;
+  // A preview remounts task details; keep unsaved forms and ongoing uploads intact.
+  if(el.querySelector('.detail-edit, .current-edit, .saving-spinner')){backUnavailable.current=true;return}
+  const scrollY=window.scrollY,width=window.innerWidth;
+  navBusy.current=true;setNavigating(true);
+  const motion=startSharedNavigation(el.closest<HTMLElement>('.app-shell')||el,()=>{flushSync(()=>setPath(old.slice(0,-1)));window.scrollTo({top:0,behavior:'instant'})},{morphTitleId:old[old.length-1],interactive:true,cancelPrevious:()=>actionMotion.current?.cancel()});
+  if(!motion.hasFlight){flushSync(()=>setPath(old));motion.cancel();window.scrollTo({top:scrollY,behavior:'instant'});el.inert=false;navBusy.current=false;setNavigating(false);backUnavailable.current=true;return}
+  backRail.current={path:old,scrollY,width,distance:0,motion,settling:false};
+ }
+ function positionBack(distance:number){const state=backRail.current;if(!state||state.settling)return;state.distance=Math.max(0,Math.min(state.width,-distance));state.motion.seek?.(state.distance/state.width)}
+ async function settleBack(commit:boolean){
+  const state=backRail.current;if(!state||state.settling)return;
+  state.settling=true;
+  try{await state.motion.settle?.(commit)}finally{
+   if(!commit&&mounted.current){flushSync(()=>setPath(state.path));window.scrollTo({top:state.scrollY,behavior:'instant'})}
+   if(commit&&mounted.current){setEditing(null);setDraft('');setShowCurrent(false)}
+   state.motion.cancel();if(scene.current)scene.current.inert=false;backRail.current=null;navBusy.current=false;if(mounted.current)setNavigating(false);
+  }
  }
  function openPeriod(next:PeriodView|null,direction?:'left'|'right'){
   if(next===viewValue.current||navBusy.current||dragActive.current||rail.current)return;
+  if(reducedMotion()){
+   flushSync(()=>{setView(next);setTabView(next)});
+   window.scrollTo({top:0,behavior:'instant'});
+   return;
+  }
   const order=[null,...periods];
   const sign=direction?direction==='right'?1:-1:order.indexOf(next)>order.indexOf(viewValue.current)?1:-1;
   beginRail(next,sign);
@@ -504,23 +541,26 @@ export default function TaskApp({invitationToken,initialHistory=false,isAuthenti
  }
  function startSwipe(e:React.TouchEvent<HTMLElement>){
   if(e.touches.length!==1){cancelSwipe();return}
-  const canNavigate=!navBusy.current&&!loading&&!!profile&&!picker&&!showCurrent&&!deleting&&!share&&!historyView&&!linkOpen;
+  const taskFormOpen=!!current&&!!scene.current?.querySelector('.detail-edit, .current-edit, .saving-spinner');
+  const canNavigate=!taskFormOpen&&!navBusy.current&&!loading&&!!profile&&!picker&&!showCurrent&&!deleting&&!share&&!historyView&&!linkOpen;
+  backUnavailable.current=false;
   navigationSwipe.current.begin(e.touches[0],e.touches.length,e.target as Element,sceneKey,canNavigate&&(periodSwipe||!!current||!!journalScreen),dragActive.current,Date.now());
   releaseTouchListeners.current?.();
-  if(canNavigate&&periodSwipe){
+  if(canNavigate&&(periodSwipe||!!current)){
    const target=e.target as HTMLElement;
    const move=(event:TouchEvent)=>{
-    if(!rail.current)return;
+    if(!rail.current&&!backRail.current)return;
     const distance=navigationSwipe.current.move(event.touches[0],event.touches.length,dragActive.current);
     if(distance===undefined){cancelSwipe();return}
-    positionRail(distance);
+    if(backRail.current&&event.cancelable)event.preventDefault();
+    if(rail.current)positionRail(distance);else positionBack(distance);
    };
    const end=(event:TouchEvent)=>{
     releaseTouchListeners.current?.();
-    if(rail.current)finishSwipe(event as unknown as React.TouchEvent<HTMLElement>);
+    if(rail.current||backRail.current)finishSwipe(event as unknown as React.TouchEvent<HTMLElement>);
    };
    const cancel=()=>cancelSwipe();
-   target.addEventListener('touchmove',move,{passive:true});
+   target.addEventListener('touchmove',move,{passive:false});
    target.addEventListener('touchend',end);
    target.addEventListener('touchcancel',cancel);
    releaseTouchListeners.current=()=>{
@@ -533,12 +573,16 @@ export default function TaskApp({invitationToken,initialHistory=false,isAuthenti
  }
  function moveSwipe(e:React.TouchEvent<HTMLElement>){
   const distance=navigationSwipe.current.move(e.touches[0],e.touches.length,dragActive.current);
-  if(!periodSwipe||!scene.current||navBusy.current)return;
+  if(backRail.current){if(distance===undefined)void settleBack(false);else positionBack(distance);return}
+  if(!periodSwipe&&current&&!journalScreen&&!reducedMotion()&&distance!==undefined&&distance<0&&!navBusy.current){beginBack();positionBack(distance);return}
+  if(!periodSwipe||!scene.current||navBusy.current||reducedMotion())return;
   if(distance===undefined){void settleRail(false);return}
   if(!rail.current&&distance)beginRail(nextPeriod(viewValue.current,distance>0?'right':'left'),distance>0?1:-1);
   positionRail(distance);
  }
  function finishSwipe(e:React.TouchEvent<HTMLElement>){
+  const activeBack=backRail.current;
+  if(activeBack){navigationSwipe.current.cancel();if(e.cancelable)e.preventDefault();void settleBack(e.touches.length===0&&activeBack.distance>Math.min(90,activeBack.width*.22));return}
   const state=rail.current;
   if(state){
    navigationSwipe.current.cancel();
