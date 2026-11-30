@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { readSessionCookie } from '@/app/lib/session-cookies';
 import { cookies } from 'next/headers';
 import { safeReturnPath } from '../chatgpt-auth';
@@ -6,7 +7,7 @@ export default async function Verify({searchParams}:{searchParams:Promise<{email
  const q=await searchParams;
  const email=readSessionCookie(await cookies(), 'pending_email');
  return <main className="auth-page"><section className="auth-card" aria-labelledby="auth-title">
-  <a className="auth-brand" href="/" aria-label="حصى">حصى</a>
+  <Link className="auth-brand" href="/" aria-label="حصى">حصى</Link>
   <h1 className="auth-title" id="auth-title">رمز التحقق</h1>
   <p className="auth-caption">أدخل الرمز المكوّن من ٦ أرقام{email?` المرسل إلى ${email}`:''}.</p>
   {q.error && <p className="auth-error" role="alert">الرمز غير صحيح أو انتهت صلاحيته.</p>}

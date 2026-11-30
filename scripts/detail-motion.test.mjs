@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
-let active,reduce=false,clock=0,serial=0;
+let reduce=false,clock=0,serial=0;
 const frames=new Map(),observers=[];
 class Node{
  constructor(height=100){this.height=height;this.style={opacity:'1'};this.calls=[];this.textContent=''}
@@ -11,14 +11,14 @@ class Node{
 }
 class Runner{
  constructor(component,root){this.component=component;this.root=root;this.hooks=[];this.effects=[];this.props={}}
- render(props){this.props=props;this.index=0;this.effects=[];active=this;const tree=this.component(props);this.bind(tree,this.root);this.effects.forEach(fn=>fn());return tree}
+ render(props){this.props=props;this.index=0;this.effects=[];Runner.active=this;const tree=this.component(props);this.bind(tree,this.root);this.effects.forEach(fn=>fn());return tree}
  bind(tree,node){if(!tree||typeof tree!=='object')return;if(tree.props?.ref){tree.props.ref.current=node;if(typeof tree.props.children==='string')node.textContent=tree.props.children}const children=tree.props?.children;if(Array.isArray(children))children.forEach(child=>this.bind(child,node.inner||node));else this.bind(children,node.inner||node)}
  ref(value){const i=this.index++;return this.hooks[i]??(this.hooks[i]={current:value})}
  effect(fn,deps){const i=this.index++,old=this.hooks[i];if(!old||!deps||deps.some((dep,n)=>!Object.is(dep,old.deps[n]))){this.effects.push(()=>{old?.cleanup?.();this.hooks[i]={deps,cleanup:fn()}})}}
  unmount(){this.hooks.forEach(hook=>hook?.cleanup?.())}
 }
 class Observer{constructor(fn){this.fn=fn;this.disconnected=false;observers.push(this)}observe(node){this.node=node}disconnect(){this.disconnected=true}}
-const react={useRef:value=>active.ref(value),useLayoutEffect:(fn,deps)=>active.effect(fn,deps)};
+const react={useRef:value=>Runner.active.ref(value),useLayoutEffect:(fn,deps)=>Runner.active.effect(fn,deps)};
 const testModule={exports:{}};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('app/components/detail-motion.tsx','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText,{module:testModule,exports:testModule.exports,require:name=>name==='react'?react:name.includes('jsx-runtime')?{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})}:{easeOut:'ease-out',reducedMotion:()=>reduce},ResizeObserver:Observer,getComputedStyle:node=>node.style,performance:{now:()=>clock},requestAnimationFrame:fn=>{frames.set(++serial,fn);return serial},cancelAnimationFrame:id=>frames.delete(id)});
 const {AutoHeight,SoftChange,ProgressValue}=testModule.exports;

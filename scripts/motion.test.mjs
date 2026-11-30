@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
-let runner,reduce=false;
+let reduce=false;
 const listeners=new Map();
 const windowMock={matchMedia:()=>({matches:reduce}),addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:(name)=>listeners.delete(name)};
 class Node{
@@ -15,13 +15,13 @@ class Node{
 }
 class Runner{
  constructor(component,root){this.component=component;this.root=root;this.hooks=[];this.effects=[];this.props={};this.dirty=false}
- render(props=this.props){this.props=props;let passes=0;do{this.dirty=false;this.index=0;this.effects=[];runner=this;this.output=this.component(props);if(this.output?.props?.ref)this.output.props.ref.current=this.root;for(const effect of this.effects)effect();assert.ok(++passes<10)}while(this.dirty);return this.output}
+ render(props=this.props){this.props=props;let passes=0;do{this.dirty=false;this.index=0;this.effects=[];Runner.active=this;this.output=this.component(props);if(this.output?.props?.ref)this.output.props.ref.current=this.root;for(const effect of this.effects)effect();assert.ok(++passes<10)}while(this.dirty);return this.output}
  ref(initial){const i=this.index++;return this.hooks[i]??(this.hooks[i]={current:initial})}
  state(initial){const i=this.index++;if(!this.hooks[i])this.hooks[i]={value:initial};return [this.hooks[i].value,value=>{if(this.hooks[i].value!==value){this.hooks[i].value=value;this.dirty=true}}]}
  effect(callback,deps){const i=this.index++,old=this.hooks[i];if(!old||!deps||deps.some((d,n)=>!Object.is(old.deps[n],d))){this.effects.push(()=>{old?.cleanup?.();this.hooks[i]={deps,cleanup:callback()}})}}
  unmount(){for(const hook of this.hooks)hook?.cleanup?.()}
 }
-const react={useRef:v=>runner.ref(v),useState:v=>runner.state(v),useLayoutEffect:(fn,deps)=>runner.effect(fn,deps)};
+const react={useRef:v=>Runner.active.ref(v),useState:v=>Runner.active.state(v),useLayoutEffect:(fn,deps)=>Runner.active.effect(fn,deps)};
 const testModule={exports:{}};
 const source=fs.readFileSync(new URL('../app/components/motion.tsx',import.meta.url),'utf8');
 vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText,{module:testModule,exports:testModule.exports,require:name=>name==='react'?react:{jsx:(type,props)=>({type,props})},window:windowMock,getComputedStyle:node=>node.style,DOMMatrixReadOnly:class{m41=0;m42=0}});

@@ -14,6 +14,16 @@ const eslintConfig = defineConfig([
     "work/**",
   ]),
   {
+    // React Compiler is not enabled. Keep its animation/ref diagnostics visible
+    // as warnings until the existing interaction code is refactored for it.
+    rules: {
+      "react-hooks/refs": "warn",
+      "react-hooks/immutability": "warn",
+      "react-hooks/purity": "warn",
+      "react-hooks/set-state-in-effect": "warn",
+    },
+  },
+  {
     files: ["components/ui/**/*.{ts,tsx}", "hooks/use-mobile.ts"],
     rules: {
       // These files are vendored verbatim from shadcn@4.17.0. Keep the

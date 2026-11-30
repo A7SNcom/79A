@@ -29,6 +29,6 @@ Replace the example origin with your own. For local development, configure separ
 
 ## Tests and backups
 
-Run `node --test scripts/*.test.mjs`. After building, run `node scripts/security.integration.mjs`. Back up data, attachments, the key database, the master key and configuration together; test recovery. See [encryption](docs/end-to-end-encryption.md).
+Run `corepack pnpm lint` and `node --test scripts/*.test.mjs`. After building, run `node scripts/security.integration.mjs`. Lint reports React Compiler migration warnings. Back up data, attachments, the key database, the master key and configuration together; test recovery. See [encryption](docs/end-to-end-encryption.md).
 
 Never publish secrets, real configuration, backups or user data. A server operator can decrypt stored content. Review security and operations before a public deployment. Third-party dependencies and assets have their own licenses.

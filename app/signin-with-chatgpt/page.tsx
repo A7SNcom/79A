@@ -1,9 +1,10 @@
+import Link from 'next/link';
 import { safeReturnPath } from '../chatgpt-auth';
 export const dynamic = 'force-dynamic';
 export default async function SignIn({ searchParams }: { searchParams: Promise<{ return_to?: string; error?: string }> }) {
   const query = await searchParams;
   return <main className="auth-page"><section className="auth-card" aria-labelledby="auth-title">
-    <a className="auth-brand" href="/" aria-label="حصى">حصى</a>
+    <Link className="auth-brand" href="/" aria-label="حصى">حصى</Link>
     <h1 className="auth-title" id="auth-title">تسجيل الدخول</h1>
     <p className="auth-caption">أدخل بريدك الإلكتروني.</p>
     {query.error && <p className="auth-error" role="alert">تعذر إرسال الرمز. حاول مجددًا.</p>}

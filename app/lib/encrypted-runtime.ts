@@ -13,7 +13,8 @@ type LegacyExport = { tasks: VaultTask[]; details: Array<{taskId:string,descript
 type Runtime = { key:CryptoKey; vaultId:string; data:EncryptedAppData; revision:number; queue:Promise<void>; requestQueue:Promise<void>; stopped:boolean };
 let runtime:Runtime|null=null;
 const json = (body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
-const readBody = async (request:unknown) => { try { const copy=(request as {clone:()=>{text:()=>Promise<string>}}).clone();return JSON.parse(await copy.text()) as Record<string,any>; } catch { return {}; } };
+type RequestBody = { action?: string; title?: string; parentId?: string | null; done?: boolean; note?: boolean; dueDate?: string | null; ids?: string[]; id?: string; startDate?: string | null; repeat?: string; color?: string | null; name?: string; date?: string; content?: string; description?: string; url?: string; text?: string; taskId?: string };
+const readBody = async (request:unknown): Promise<RequestBody> => { try { const copy=(request as {clone:()=>{text:()=>Promise<string>}}).clone();return JSON.parse(await copy.text()) as RequestBody; } catch { return {}; } };
 const id = () => crypto.randomUUID();
 const dateNow = () => Date.now();
 const taskDefaults = (title:string,parentId:string|null,done:number,isNote:number,createdAt:number):VaultTask => ({id:id(),parentId,title,done,createdAt,deletedAt:null,startDate:null,dueDate:null,color:null,isDaily:0,isWeekly:0,repeatSince:null,dailyAnchor:null,weeklyAnchor:null,isNote,dailyCompleted:0,sortOrder:null,canShare:0});
@@ -52,7 +53,7 @@ async function retireLegacyPlaintext(vaultId:string,key:CryptoKey,data:Encrypted
  const verified=await verifyResponse.json() as Snapshot;
  if(!verified.envelope||verified.revision!==revision)throw new Error('vault_verify_failed');
  const verifiedData=await decryptVault<EncryptedAppData>(key,verified.envelope);assertEncryptedAppData(verifiedData);
- const canonical=(value:unknown):string=>{const normalize=(item:any):any=>Array.isArray(item)?item.map(normalize):item&&typeof item==='object'?Object.fromEntries(Object.keys(item).sort().map(name=>[name,normalize(item[name])])):item;return JSON.stringify(normalize(JSON.parse(JSON.stringify(value))))};
+ const canonical=(value:unknown):string=>{const normalize=(item:unknown):unknown=>Array.isArray(item)?item.map(normalize):item&&typeof item==='object'?Object.fromEntries(Object.keys(item).sort().map(name=>[name,normalize((item as Record<string,unknown>)[name])])):item;return JSON.stringify(normalize(JSON.parse(JSON.stringify(value))))};
  if(canonical(verifiedData)!==canonical(data))throw new Error('vault_verify_mismatch');
  let more=true;
  while(more){
@@ -253,9 +254,9 @@ function compatibilityFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Res
    const taskId=params.get('taskId')||'',task=state.data.tasks.find(row=>row.id===taskId);if(!task)return json({periods:[]});
    const events=state.data.activity.filter(row=>row.taskId===taskId&&row.action==='scheduled').sort((a,b)=>a.createdAt-b.createdAt),periods:Array<{kind:'daily'|'weekly';started:number;ended:string|null;storageKind:string;checks:typeof state.data.recurrenceChecks}>=[];
    const kindOf=(value:unknown):'daily'|'weekly'|null=>{if(!value||typeof value!=='object')return null;const v=value as {daily?:number;weekly?:number};return v.daily?'daily':v.weekly?'weekly':null};
-   const first=events[0];let initial:any=task;try{if(first)initial=JSON.parse(first.beforeValue||'{}')}catch{}let current=kindOf(initial);
+   const first=events[0];let initial:unknown=task;try{if(first)initial=JSON.parse(first.beforeValue||'{}')}catch{}const current=kindOf(initial);
    if(current){const started=current==='daily'?(task.dailyAnchor??task.repeatSince??task.createdAt):(task.weeklyAnchor??task.repeatSince??task.createdAt);periods.push({kind:current,started,ended:null,storageKind:current,checks:[]})}
-   for(const event of events){let before:any={},after:any={};try{before=JSON.parse(event.beforeValue||'{}');after=JSON.parse(event.afterValue||'{}')}catch{}const oldKind=kindOf(before),nextKind=kindOf(after);if(oldKind===nextKind)continue;const last=periods.at(-1);if(last)last.ended=saudiDate(event.createdAt);if(nextKind)periods.push({kind:nextKind,started:event.createdAt,ended:null,storageKind:typeof after.epoch==='string'?after.epoch:nextKind,checks:[]})}
+   for(const event of events){let before:unknown={},after:unknown={};try{before=JSON.parse(event.beforeValue||'{}');after=JSON.parse(event.afterValue||'{}')}catch{}const oldKind=kindOf(before),nextKind=kindOf(after);if(oldKind===nextKind)continue;const last=periods.at(-1);if(last)last.ended=saudiDate(event.createdAt);if(nextKind)periods.push({kind:nextKind,started:event.createdAt,ended:null,storageKind:after&&typeof after==='object'&&'epoch' in after&&typeof after.epoch==='string'?after.epoch:nextKind,checks:[]})}
    for(const period of periods)period.checks=state.data.recurrenceChecks.filter(row=>row.taskId===taskId&&row.kind===period.storageKind);
    return json({periods});
   }
