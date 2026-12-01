@@ -3,7 +3,7 @@ import {useRef} from 'react';
 import {reducedMotion} from './motion';
 import {surfaceOutline} from '../lib/surface-outline';
 import {cloneVisualElement} from '../lib/svg-clone';
-import {cardFlightDuration,startCardFlight} from './proposal-navigation';
+import {cardFlightDuration,cardFlightEasing,startCardFlight} from './proposal-navigation';
 import {interactiveProgress} from './interactive-progress';
 
 export const matchDuration=400;
@@ -87,8 +87,9 @@ export function startSharedNavigation(root:HTMLElement,update:()=>void,options:M
  let progress:ReturnType<typeof interactiveProgress>|undefined;
  const finished=new Promise<void>(resolve=>{resolveFinished=resolve});
  const clean=()=>{if(cleaned)return;cleaned=true;progress?.cancel();clearTimeout(timer);if(frame!==undefined)cancelAnimationFrame(frame);flights.forEach(flight=>flight.cancel());animations.forEach(a=>a.cancel());ghosts.forEach(node=>node.remove());layer.remove();window.removeEventListener('resize',clean);resolveFinished()};
- const play=(node:HTMLElement,frames:Keyframe[],duration=options.duration||matchDuration)=>{
-  const a=node.animate(frames,{duration,easing:matchEase,fill:'both'});animations.push(a);
+ const play=(node:HTMLElement,frames:Keyframe[],duration=options.duration||(options.morphTitleId?cardFlightDuration:matchDuration))=>{
+  const easing=options.interactive?'linear':options.morphTitleId?cardFlightEasing():matchEase;
+  const a=node.animate(frames,{duration,easing,fill:'both'});animations.push(a);
  };
  try{
   let cardDestination:HTMLElement|null=null;

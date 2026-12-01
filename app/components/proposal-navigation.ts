@@ -1,7 +1,16 @@
 'use client';
+import {spring} from 'motion';
 import type {CardFlightSnapshot,SharedNavigation} from './shared-navigation';
 export type NavigationProposal='direct'|'arc'|'spring';
 export const cardFlightDuration=800;
+/** Use Motion's critically damped spring, with a broadly supported fallback. */
+export function cardFlightEasing(){
+ const curve=spring({keyframes:[0,1],visualDuration:.55,bounce:0});
+ const end=curve.next(cardFlightDuration).value;
+ const points=Array.from({length:17},(_,index)=>index===16?1:curve.next(index*cardFlightDuration/16).value/end);
+ const easing=`linear(${points.map(value=>value.toFixed(5)).join(',')})`;
+ return typeof CSS!=='undefined'&&CSS.supports('animation-timing-function',easing)?easing:'cubic-bezier(.3,0,.2,1)';
+}
 
 /** One lightweight polygon and one unscaled title travel between real endpoints. */
 export function startCardFlight(before:CardFlightSnapshot,after:CardFlightSnapshot,layer:HTMLElement,variant:NavigationProposal,interactiveAnimations?:Animation[]):SharedNavigation{
@@ -23,7 +32,7 @@ export function startCardFlight(before:CardFlightSnapshot,after:CardFlightSnapsh
  const clean=()=>{if(cleaned)return;cleaned=true;clearTimeout(timer);if(frame!==undefined)cancelAnimationFrame(frame);animations.forEach(a=>a.cancel());after.node.style.opacity=previousOpacity;flight.remove();resolveFinished()};
  try{
   after.node.style.opacity='0';
-  const options={duration:cardFlightDuration,easing:'cubic-bezier(.25,.85,.25,1)',fill:'both' as FillMode};
+  const options={duration:cardFlightDuration,easing:interactiveAnimations?'linear':cardFlightEasing(),fill:'both' as FillMode};
   const dx=to.rect.right-from.rect.right,dy=to.rect.top-from.rect.top;
   animations.push(flight.animate([{transform:'translate3d(0,0,0)'},{transform:`translate3d(${dx}px,${dy}px,0)`}],options));
   animations.push(skin.animate([{transform:'scale(1,1)',backgroundColor:from.background,clipPath:from.outline},{transform:`scale(${to.rect.width/from.rect.width},${to.rect.height/from.rect.height})`,backgroundColor:to.background,clipPath:to.outline}],options));

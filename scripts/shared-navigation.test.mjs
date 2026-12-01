@@ -1,5 +1,6 @@
 // Current native-animation engine: matching, completion, cancellation and flights.
 import assert from 'node:assert/strict';
+import {spring} from 'motion';
 import fs from 'node:fs';import vm from 'node:vm';import ts from 'typescript';
 let reduced=false,serial=0;const animations=[],timers=new Map(),listeners=new Map();
 class Node{
@@ -17,7 +18,7 @@ class Node{
 }
 const body=new Node(),document={body,createElement:()=>new Node(),timeline:{currentTime:100}};
 const cache=new Map();
-function load(path){if(cache.has(path))return cache.get(path);const testModule={exports:{}};cache.set(path,testModule.exports);const source=fs.readFileSync(path,'utf8');const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(code,{module:testModule,exports:testModule.exports,require:name=>name==='react'?{useRef(){}}:name==='./motion'?{reducedMotion:()=>reduced}:load(new URL(name+'.ts',new URL('file://'+process.cwd()+'/'+path)).pathname.slice(process.cwd().length+1)),document,window:{innerHeight:900,addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:name=>listeners.delete(name)},getComputedStyle:node=>node.style,requestAnimationFrame:fn=>{fn();return 1},cancelAnimationFrame(){},setTimeout:fn=>{timers.set(++serial,fn);return serial},clearTimeout:id=>timers.delete(id)});cache.set(path,testModule.exports);return testModule.exports}
+function load(path){if(cache.has(path))return cache.get(path);const testModule={exports:{}};cache.set(path,testModule.exports);const source=fs.readFileSync(path,'utf8');const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(code,{module:testModule,exports:testModule.exports,require:name=>name==='motion'?{spring}:name==='react'?{useRef(){}}:name==='./motion'?{reducedMotion:()=>reduced}:load(new URL(name+'.ts',new URL('file://'+process.cwd()+'/'+path)).pathname.slice(process.cwd().length+1)),document,performance,window:{innerHeight:900,addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:name=>listeners.delete(name)},getComputedStyle:node=>node.style,requestAnimationFrame:fn=>{fn();return 1},cancelAnimationFrame(){},setTimeout:fn=>{timers.set(++serial,fn);return serial},clearTimeout:id=>timers.delete(id)});cache.set(path,testModule.exports);return testModule.exports}
 const {reconcileSlots,startSharedNavigation,matchDuration}=load('app/components/shared-navigation.ts');
 const {startCardFlight}=load('app/components/proposal-navigation.ts');
 let checks=0,slot=0;const allocate=()=>`slot-${slot++}`;
@@ -42,7 +43,7 @@ const snapshot=node=>({node,isTaskCard:!!node.dataset.motionId,clone:node.cloneN
 const flight=startCardFlight(snapshot(from),snapshot(to),layer,'direct');
 const moving=layer.children[0],skin=moving.children[0],title=moving.children[1];
 assert.equal(moving.className,'card-flight');assert.equal(skin.style.clipPath,outline);assert.equal(to.style.opacity,'0');checks++;
-assert.equal(skin.calls[0].options.duration,800);assert.equal(skin.calls[0].options.easing,'cubic-bezier(.25,.85,.25,1)');checks++;
+assert.equal(skin.calls[0].options.duration,800);assert.equal(skin.calls[0].options.easing,'cubic-bezier(.3,0,.2,1)');checks++;
 assert(!title.calls[0].frames.some(frame=>String(frame.transform).includes('scale')));assert.equal(skin.calls[0].frames.at(-1).clipPath,outline);checks++;
 animations.forEach(a=>a.finish());await flight.finished;assert.equal(to.style.opacity,undefined);assert.equal(layer.children.length,0);checks++;
 const interrupted=startCardFlight(snapshot(from),snapshot(to),layer,'direct');interrupted.cancel();await interrupted.finished;assert.equal(layer.children.length,0);assert.equal(timers.size,0);checks++;
