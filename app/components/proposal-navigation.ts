@@ -1,7 +1,7 @@
 'use client';
 import type {CardFlightSnapshot,SharedNavigation} from './shared-navigation';
 export type NavigationProposal='direct'|'arc'|'spring';
-export const cardFlightDuration=460;
+export const cardFlightDuration=800;
 
 /** One lightweight polygon and one unscaled title travel between real endpoints. */
 export function startCardFlight(before:CardFlightSnapshot,after:CardFlightSnapshot,layer:HTMLElement,variant:NavigationProposal,interactiveAnimations?:Animation[]):SharedNavigation{

@@ -42,7 +42,7 @@ const snapshot=node=>({node,isTaskCard:!!node.dataset.motionId,clone:node.cloneN
 const flight=startCardFlight(snapshot(from),snapshot(to),layer,'direct');
 const moving=layer.children[0],skin=moving.children[0],title=moving.children[1];
 assert.equal(moving.className,'card-flight');assert.equal(skin.style.clipPath,outline);assert.equal(to.style.opacity,'0');checks++;
-assert.equal(skin.calls[0].options.duration,460);assert.equal(skin.calls[0].options.easing,'cubic-bezier(.25,.85,.25,1)');checks++;
+assert.equal(skin.calls[0].options.duration,800);assert.equal(skin.calls[0].options.easing,'cubic-bezier(.25,.85,.25,1)');checks++;
 assert(!title.calls[0].frames.some(frame=>String(frame.transform).includes('scale')));assert.equal(skin.calls[0].frames.at(-1).clipPath,outline);checks++;
 animations.forEach(a=>a.finish());await flight.finished;assert.equal(to.style.opacity,undefined);assert.equal(layer.children.length,0);checks++;
 const interrupted=startCardFlight(snapshot(from),snapshot(to),layer,'direct');interrupted.cancel();await interrupted.finished;assert.equal(layer.children.length,0);assert.equal(timers.size,0);checks++;
