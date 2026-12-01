@@ -3,7 +3,7 @@ import {useRef} from 'react';
 import {reducedMotion} from './motion';
 import {surfaceOutline} from '../lib/surface-outline';
 import {cloneVisualElement} from '../lib/svg-clone';
-import {startCardFlight} from './proposal-navigation';
+import {cardFlightDuration,startCardFlight} from './proposal-navigation';
 import {interactiveProgress} from './interactive-progress';
 
 export const matchDuration=400;
@@ -163,7 +163,7 @@ export function startSharedNavigation(root:HTMLElement,update:()=>void,options:M
    animations.forEach(animation=>{animation.currentTime=0;animation.play();if(typeof startTime==='number')animation.startTime=startTime});
   });
   window.addEventListener('resize',clean,{once:true});
-  timer=setTimeout(clean,Math.max(options.duration||matchDuration,320)+160);
+  timer=setTimeout(clean,Math.max(options.duration||matchDuration,options.morphTitleId?cardFlightDuration:320)+160);
   void Promise.allSettled([...animations.map(a=>a.finished),...flights.map(flight=>flight.finished)]).then(clean);
   return {finished,cancel:clean};
  }catch{clean();return {finished:Promise.resolve(),cancel:clean}}

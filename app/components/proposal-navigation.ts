@@ -1,6 +1,7 @@
 'use client';
 import type {CardFlightSnapshot,SharedNavigation} from './shared-navigation';
 export type NavigationProposal='direct'|'arc'|'spring';
+export const cardFlightDuration=460;
 
 /** One lightweight polygon and one unscaled title travel between real endpoints. */
 export function startCardFlight(before:CardFlightSnapshot,after:CardFlightSnapshot,layer:HTMLElement,variant:NavigationProposal,interactiveAnimations?:Animation[]):SharedNavigation{
@@ -22,7 +23,7 @@ export function startCardFlight(before:CardFlightSnapshot,after:CardFlightSnapsh
  const clean=()=>{if(cleaned)return;cleaned=true;clearTimeout(timer);if(frame!==undefined)cancelAnimationFrame(frame);animations.forEach(a=>a.cancel());after.node.style.opacity=previousOpacity;flight.remove();resolveFinished()};
  try{
   after.node.style.opacity='0';
-  const options={duration:400,easing:'cubic-bezier(.22,1,.36,1)',fill:'both' as FillMode};
+  const options={duration:cardFlightDuration,easing:'cubic-bezier(.25,.85,.25,1)',fill:'both' as FillMode};
   const dx=to.rect.right-from.rect.right,dy=to.rect.top-from.rect.top;
   animations.push(flight.animate([{transform:'translate3d(0,0,0)'},{transform:`translate3d(${dx}px,${dy}px,0)`}],options));
   animations.push(skin.animate([{transform:'scale(1,1)',backgroundColor:from.background,clipPath:from.outline},{transform:`scale(${to.rect.width/from.rect.width},${to.rect.height/from.rect.height})`,backgroundColor:to.background,clipPath:to.outline}],options));
@@ -35,7 +36,7 @@ export function startCardFlight(before:CardFlightSnapshot,after:CardFlightSnapsh
    const start=document.timeline?.currentTime;
    animations.forEach(a=>{a.currentTime=0;a.play();if(typeof start==='number')a.startTime=start});
   });
-  timer=setTimeout(clean,560);
+  timer=setTimeout(clean,cardFlightDuration+160);
   void Promise.allSettled(animations.map(a=>a.finished)).then(clean);
  }catch{clean()}
  return {finished,cancel:clean};

@@ -16,7 +16,7 @@ export function interactiveProgress(animations: Animation[]) {
   settle(commit:boolean):Promise<void>{
    if(closed||settling)return Promise.resolve();
    settling=true;
-   const from=progress,to=commit?1:0,duration=Math.max(80,260*Math.abs(to-from));
+   const from=progress,to=commit?1:0,duration=Math.max(90,300*Math.abs(to-from));
    return new Promise(resolve=>{
     finish=resolve;
     const complete=()=>{if(closed)return;closed=true;cancelAnimationFrame(frame);clearTimeout(timer);apply(to);finish=undefined;resolve()};
