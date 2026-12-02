@@ -21,7 +21,7 @@ const taskDefaults = (title:string,parentId:string|null,done:number,isNote:numbe
 function taskRows(data:EncryptedAppData){
  const today=saudiDate(),week=recurrenceKey('weekly',today);
  return data.tasks.filter(task=>task.deletedAt===null).sort((a,b)=>(a.sortOrder??a.createdAt)-(b.sortOrder??b.createdAt)||a.createdAt-b.createdAt||a.id.localeCompare(b.id)).map(task=>{
-  if(task.repeatInterval){const occurrence=intervalOccurrence(saudiDate(task.repeatSince??task.createdAt),today,task.repeatInterval);const done=occurrence?data.recurrenceChecks.find(row=>row.taskId===task.id&&row.kind===task.scheduleEpoch&&row.date===occurrence)?.done??0:0;return {...task,done}}
+  if(task.repeatInterval){const occurrence=intervalOccurrence(saudiDate(task.repeatSince??task.createdAt),today,task.repeatInterval);const storedKind=task.scheduleEpoch||'interval';const done=occurrence?data.recurrenceChecks.find(row=>row.taskId===task.id&&row.kind===storedKind&&row.date===occurrence)?.done??0:0;return {...task,done}}
   if(!task.isDaily&&!task.isWeekly)return task;
   const kind=task.isDaily?'daily':'weekly';
   const schedule=[...data.activity].reverse().find(item=>item.taskId===task.id&&item.action==='scheduled'&&item.createdAt===task.repeatSince);
@@ -228,14 +228,14 @@ function compatibilityFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Res
     if(parent&&!task.isNote)parent.done=0;
     log(state.data,task,'moved',before,parentId);
    }
-   else if(action==='toggle'&&typeof body.done==='boolean'){const value=body.done?1:0;if(task.isDaily||task.isWeekly||task.repeatInterval){const kind=task.isDaily?'daily':'weekly',storedKind=task.scheduleEpoch||kind,date=task.repeatInterval?intervalOccurrence(saudiDate(task.repeatSince??task.createdAt),saudiDate(),task.repeatInterval):recurrenceKey(kind,saudiDate());if(!date)return json({error:'invalid_occurrence'},400);const existing=state.data.recurrenceChecks.find(row=>row.taskId===task.id&&row.kind===storedKind&&row.date===date);if(existing){existing.done=value;existing.updatedAt=dateNow()}else state.data.recurrenceChecks.push({taskId:task.id,kind:storedKind,date,done:value,updatedAt:dateNow()})}else task.done=value;log(state.data,task,value?'completed':'reopened',String(1-value),String(value));}
+   else if(action==='toggle'&&typeof body.done==='boolean'){const value=body.done?1:0;if(task.isDaily||task.isWeekly||task.repeatInterval){const kind=task.isDaily?'daily':'weekly',storedKind=task.scheduleEpoch||(task.repeatInterval?'interval':kind),date=task.repeatInterval?intervalOccurrence(saudiDate(task.repeatSince??task.createdAt),saudiDate(),task.repeatInterval):recurrenceKey(kind,saudiDate());if(!date)return json({error:'invalid_occurrence'},400);const existing=state.data.recurrenceChecks.find(row=>row.taskId===task.id&&row.kind===storedKind&&row.date===date);if(existing){existing.done=value;existing.updatedAt=dateNow()}else state.data.recurrenceChecks.push({taskId:task.id,kind:storedKind,date,done:value,updatedAt:dateNow()})}else task.done=value;log(state.data,task,value?'completed':'reopened',String(1-value),String(value));}
    else if(action==='note'){task.isNote=body.note?1:0;}
    else if(action==='rename'){const previous=task.title;task.title=String(body.title||'').trim();log(state.data,task,'edited',previous,task.title);}
    else if(action==='schedule'){
     if(body.repeatInterval!=null&&body.repeatInterval!=='monthly'&&(!Number.isSafeInteger(body.repeatInterval)||body.repeatInterval<1||body.repeatInterval>36500))return json({error:'invalid_recurrence'},400);
     const before=JSON.stringify({start:task.startDate,end:task.dueDate,daily:task.isDaily,weekly:task.isWeekly,interval:task.repeatInterval??null});const oldDaily=task.isDaily,oldWeekly=task.isWeekly,oldInterval=task.repeatInterval??null;
-    task.startDate=body.startDate??null;const repeat=body.repeat;task.isDaily=repeat==='daily'?1:0;task.isWeekly=repeat==='weekly'?1:0;task.dueDate=body.dueDate??null;task.repeatInterval=body.repeatInterval===undefined?(task.repeatInterval??null):body.repeatInterval;
-    const changed=oldDaily!==task.isDaily||oldWeekly!==task.isWeekly||oldInterval!==task.repeatInterval;if(task.isDaily||task.isWeekly||task.repeatInterval){if(changed||task.repeatSince===null)task.repeatSince=dateNow();task.dailyAnchor??=task.isDaily?(task.repeatSince??task.createdAt):null;task.weeklyAnchor??=task.isWeekly?(task.repeatSince??task.createdAt):null;task.scheduleEpoch=changed?`${task.repeatInterval?'interval':task.isDaily?'daily':'weekly'}:${task.repeatSince}`:(task.scheduleEpoch??(task.isDaily?'daily':'weekly'))}else{task.repeatSince=null;task.scheduleEpoch=null}
+    task.startDate=body.startDate??null;const repeat=body.repeat;task.isDaily=repeat===undefined?task.isDaily:repeat==='daily'?1:0;task.isWeekly=repeat===undefined?task.isWeekly:repeat==='weekly'?1:0;task.dueDate=body.dueDate??null;task.repeatInterval=body.repeatInterval===undefined?(task.repeatInterval??null):body.repeatInterval;
+    const changed=oldDaily!==task.isDaily||oldWeekly!==task.isWeekly||oldInterval!==task.repeatInterval;if(task.isDaily||task.isWeekly||task.repeatInterval){if(changed||task.repeatSince===null)task.repeatSince=dateNow();task.dailyAnchor??=task.isDaily?(task.repeatSince??task.createdAt):null;task.weeklyAnchor??=task.isWeekly?(task.repeatSince??task.createdAt):null;task.scheduleEpoch=changed?`${task.repeatInterval?'interval':task.isDaily?'daily':'weekly'}:${task.repeatSince}`:(task.scheduleEpoch??(task.repeatInterval?'interval':task.isDaily?'daily':'weekly'))}else{task.repeatSince=null;task.scheduleEpoch=null}
     if(changed)task.done=0;const after=JSON.stringify({start:task.startDate,end:task.dueDate,daily:task.isDaily,weekly:task.isWeekly,interval:task.repeatInterval,...(changed&&(task.isDaily||task.isWeekly||task.repeatInterval)?{epoch:task.scheduleEpoch}:{})});log(state.data,task,'scheduled',before,after);
    }
    else if(action==='color'){task.color=body.color??null;}
@@ -289,7 +289,15 @@ function compatibilityFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Res
  const run=state.requestQueue.catch(()=>{}).then(async()=>{
   const backup=structuredClone(state.data);
   try{return await execute()}
-  catch(error){state.data=backup;console.error('encrypted vault request failed',error);return json({error:error instanceof Error&&error.message==='vault_conflict'?'vault_conflict':'encrypted_operation_failed'},error instanceof Error&&error.message==='vault_conflict'?409:500)}
+  catch(error){
+   state.data=backup;
+   if(error instanceof Error&&error.message==='vault_conflict'){
+    try{await syncRemote(state)}catch(syncError){console.error('encrypted vault refresh failed',syncError)}
+    return json({error:'vault_conflict'},409);
+   }
+   console.error('encrypted vault request failed',error);
+   return json({error:'encrypted_operation_failed'},500);
+  }
  });
  state.requestQueue=run.then(()=>undefined,()=>undefined);
  return run;

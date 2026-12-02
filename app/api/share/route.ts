@@ -8,9 +8,9 @@ export async function POST(request:Request){
  try{const b=await request.json() as {action:string,taskId?:unknown,token?:unknown};const db=env.DB!,uid=user.userId,now=Date.now();
   if(b.action==='join'){
    if(typeof b.token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(b.token))return reply({error:'invalid'},400);
-   const hash=await hashToken(b.token);const link=await db.prepare('SELECT s.id,s.root_task_id,s.owner_id FROM share_links s JOIN tasks t ON t.id=s.root_task_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND t.deleted_at IS NULL').bind(hash).first<{id:string,root_task_id:string,owner_id:string}>();if(!link)return reply({error:'expired'},404);
+   const hash=await hashToken(b.token);const link=await db.prepare('SELECT s.id,s.root_task_id,s.owner_id FROM share_links s JOIN tasks t ON t.id=s.root_task_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.created_at>? AND t.deleted_at IS NULL').bind(hash,now-300_000).first<{id:string,root_task_id:string,owner_id:string}>();if(!link)return reply({error:'expired'},404);
    if(link.owner_id===uid)return reply({taskId:link.root_task_id});
-   const insert=db.prepare('INSERT OR IGNORE INTO share_members(share_id,user_id,joined_at) SELECT s.id,?,? FROM share_links s JOIN tasks t ON t.id=s.root_task_id WHERE s.id=? AND s.revoked_at IS NULL AND t.deleted_at IS NULL').bind(uid,now,link.id);
+   const insert=db.prepare('INSERT OR IGNORE INTO share_members(share_id,user_id,joined_at) SELECT s.id,?,? FROM share_links s JOIN tasks t ON t.id=s.root_task_id WHERE s.id=? AND s.revoked_at IS NULL AND s.created_at>? AND t.deleted_at IS NULL').bind(uid,now,link.id,now-300_000);
    const log=db.prepare(`INSERT INTO activity(id,owner_id,task_id,actor_id,actor_name,action,task_title,before_value,after_value,scope_ids,created_at) SELECT ?,t.user_id,t.id,?,?,'joined',t.title,NULL,NULL,${lineage('t')},? FROM share_links s JOIN share_members m ON m.share_id=s.id JOIN tasks t ON t.id=s.root_task_id WHERE s.id=? AND s.revoked_at IS NULL AND t.deleted_at IS NULL AND m.user_id=? AND m.joined_at=?`).bind(crypto.randomUUID(),uid,name,now,link.id,uid,now);
    await db.batch([insert,log]);const task=await accessTask(link.root_task_id,uid);if(!task)return reply({error:'expired'},404);return reply({taskId:task.id});
   }
