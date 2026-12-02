@@ -1,5 +1,7 @@
 import {env} from '@/lib/selfhost-storage';
-import {decryptUserVault,isManagedVaultData} from '@/lib/server-encryption';
+import {decryptUserVault,encryptUserVault,isManagedVaultData} from '@/lib/server-encryption';
+import {isTaskColor} from '@/app/lib/task-options';
+import {intervalOccurrence,recurrenceKey,saudiDate} from '@/app/lib/recurrence';
 import type {EncryptedAppData} from '@/app/lib/encrypted-vault-model';
 import {getChatGPTUser} from '../../../chatgpt-auth';
 import {hashToken,newToken,reply,validId,validPost} from '../../../lib/collaboration';
@@ -11,7 +13,7 @@ export async function POST(request:Request){
  if(!user||user.isGuest)return reply({error:'unauthorized'},401);
  if(!validPost(request))return reply({error:'invalid'},403);
  try{
-  const body=await request.json() as {action?:string;taskId?:unknown;token?:unknown};
+  const body=await request.json() as {action?:string;taskId?:unknown;token?:unknown;ownerId?:unknown;revision?:unknown;title?:unknown;done?:unknown;description?:unknown;note?:unknown;color?:unknown};
   await env.DB!.prepare('CREATE TABLE IF NOT EXISTS encrypted_share_invites (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, task_id TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL, revoked_at INTEGER)').run();
   await env.DB!.prepare('CREATE TABLE IF NOT EXISTS encrypted_share_members (owner_id TEXT NOT NULL, task_id TEXT NOT NULL, user_id TEXT NOT NULL, joined_at INTEGER NOT NULL, PRIMARY KEY(owner_id,task_id,user_id))').run();
   if(body.action==='join'){
@@ -29,9 +31,52 @@ export async function POST(request:Request){
    }
    return reply({taskId:invite.task_id});
   }
+  if(body.action==='update'){
+   if(!validId(body.ownerId)||!validId(body.taskId)||!Number.isSafeInteger(body.revision))return reply({error:'invalid'},400);
+   const member=await env.DB!.prepare('SELECT task_id FROM encrypted_share_members WHERE owner_id=? AND user_id=?').bind(body.ownerId,user.userId).all<{task_id:string}>();
+   if(!member.results.length)return reply({error:'not_found'},404);
+   const owner=await env.DB!.prepare('SELECT ciphertext,revision FROM server_encrypted_vaults WHERE user_id=?').bind(body.ownerId).first<{ciphertext:string;revision:number}>();
+   if(!owner)return reply({error:'not_found'},404);
+   if(owner.revision!==body.revision)return reply({error:'conflict'},409);
+   const data=decryptUserVault<unknown>(body.ownerId,JSON.parse(owner.ciphertext));
+   if(!isManagedVaultData(data))return reply({error:'invalid_vault'},500);
+   const vault=data as EncryptedAppData,allowed=new Set(member.results.map(row=>row.task_id).filter(id=>vault.tasks.some(task=>task.id===id&&task.deletedAt===null)));
+   let size=0;while(size!==allowed.size){size=allowed.size;for(const task of vault.tasks)if(task.deletedAt===null&&task.parentId&&allowed.has(task.parentId))allowed.add(task.id)}
+   const task=vault.tasks.find(row=>row.id===body.taskId&&row.deletedAt===null&&allowed.has(row.id));
+   if(!task)return reply({error:'not_found'},404);
+   const ancestors=new Set<string>();
+   let cursor:typeof task|undefined=task;
+   while(cursor&&!ancestors.has(cursor.id)){ancestors.add(cursor.id);cursor=cursor.parentId?vault.tasks.find(row=>row.id===cursor?.parentId):undefined}
+   const authorizedRoots=member.results.map(row=>row.task_id).filter(id=>ancestors.has(id));
+   if(typeof body.description==='string'&&body.description.length<=20000){const detail=vault.details[task.id]??={description:'',attachments:[]};detail.description=body.description}
+   else if(typeof body.title==='string'&&body.title.trim()&&body.title.length<=10000)task.title=body.title.trim();
+   else if(typeof body.note==='boolean')task.isNote=body.note?1:0;
+   else if(body.color!==undefined&&isTaskColor(body.color))task.color=body.color;
+   else if(typeof body.done==='boolean'){
+    const done=body.done?1:0;
+    if(task.isDaily||task.isWeekly||task.repeatInterval){
+     const kind=task.isDaily?'daily':'weekly';
+     const date=task.repeatInterval?intervalOccurrence(saudiDate(task.repeatSince??task.createdAt),saudiDate(),task.repeatInterval):recurrenceKey(kind,saudiDate());
+     if(!date)return reply({error:'invalid_occurrence'},400);
+     const storageKind=task.scheduleEpoch||(task.repeatInterval?'interval':kind);
+     const check=vault.recurrenceChecks.find(row=>row.taskId===task.id&&row.kind===storageKind&&row.date===date);
+     if(check){check.done=done;check.updatedAt=Date.now()}else vault.recurrenceChecks.push({taskId:task.id,kind:storageKind,date,done,updatedAt:Date.now()});
+    }else task.done=done;
+   }
+   else return reply({error:'invalid'},400);
+   const ciphertext=JSON.stringify(encryptUserVault(body.ownerId,vault));
+   const placeholders=authorizedRoots.map(()=>'?').join(',');
+   const updated=await env.DB!.prepare(`UPDATE server_encrypted_vaults SET ciphertext=?,revision=revision+1,updated_at=? WHERE user_id=? AND revision=? AND EXISTS(SELECT 1 FROM encrypted_share_members WHERE owner_id=? AND user_id=? AND task_id IN (${placeholders}))`).bind(ciphertext,Date.now(),body.ownerId,body.revision,body.ownerId,user.userId,...authorizedRoots).run();
+   if(!updated.meta.changes)return reply({error:'conflict'},409);
+   return reply({ok:true,revision:owner.revision+1});
+  }
   if(body.action==='revoke'){
    if(!validId(body.taskId))return reply({error:'invalid'},400);
    const taskId=body.taskId,now=Date.now();
+   const owner=await env.DB!.prepare('SELECT ciphertext FROM server_encrypted_vaults WHERE user_id=?').bind(user.userId).first<{ciphertext:string}>();
+   if(!owner)return reply({error:'not_found'},404);
+   const data=decryptUserVault<unknown>(user.userId,JSON.parse(owner.ciphertext));
+   if(!isManagedVaultData(data)||!(data as EncryptedAppData).tasks.some(task=>task.id===taskId))return reply({error:'not_found'},404);
    await env.DB!.batch([
     env.DB!.prepare('UPDATE encrypted_share_invites SET revoked_at=? WHERE owner_id=? AND task_id=? AND revoked_at IS NULL').bind(now,user.userId,taskId),
     env.DB!.prepare('DELETE FROM encrypted_share_members WHERE owner_id=? AND task_id=?').bind(user.userId,taskId),
@@ -66,9 +111,9 @@ export async function GET(){
    if(!data.tasks.some(task=>task.id===membership.task_id&&task.deletedAt===null))continue;
    const ids=new Set([membership.task_id]);
    let size=0;
-   while(size!==ids.size){size=ids.size;for(const task of data.tasks)if(task.parentId&&ids.has(task.parentId))ids.add(task.id)}
+   while(size!==ids.size){size=ids.size;for(const task of data.tasks)if(task.deletedAt===null&&task.parentId&&ids.has(task.parentId))ids.add(task.id)}
    const tasks=data.tasks.filter(task=>ids.has(task.id)).map(task=>task.id===membership.task_id?{...task,parentId:null}:task);
-   const details=Object.fromEntries(Object.entries(data.details).filter(([id])=>ids.has(id)).map(([id,detail])=>[id,{...detail,attachments:detail.attachments.filter(item=>item.kind==='link')}]));
+   const details=Object.fromEntries(Object.entries(data.details).filter(([id])=>ids.has(id)));
    shares.push({ownerId:membership.owner_id,rootTaskId:membership.task_id,revision:row.revision,tasks,details,activity:data.activity.filter(item=>ids.has(item.taskId)),recurrenceChecks:data.recurrenceChecks.filter(item=>ids.has(item.taskId))});
   }
   return reply({shares});

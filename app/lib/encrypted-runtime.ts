@@ -161,7 +161,14 @@ function compatibilityFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Res
  });await state.queue;};
  const execute=async():Promise<Response>=>{
   const body=method==='GET'||method==='HEAD'?{}:await readBody(original.clone());
-  if(url.pathname==='/api/tasks'&&method==='GET'){await syncRemote(state);return json(taskRows(state.data));}
+  if(url.pathname==='/api/tasks'&&method==='GET'){
+   await syncRemote(state);
+   const own=taskRows(state.data),response=await baseFetch('/api/vault/share',{cache:'no-store'});
+   if(!response.ok)return json(own);
+   const payload=await response.json() as {shares:Array<{tasks:VaultTask[];recurrenceChecks:EncryptedAppData['recurrenceChecks'];activity:VaultActivity[]}>};
+   const known=new Set(own.map(task=>task.id));
+   return json([...own,...payload.shares.flatMap(share=>taskRows({...emptyEncryptedAppData(),tasks:share.tasks,recurrenceChecks:share.recurrenceChecks,activity:share.activity}).filter(task=>!known.has(task.id)))]);
+  }
   if(url.pathname==='/api/tasks'&&method==='POST'){
    const action=body.action as string;
    if(action==='create'){
@@ -203,7 +210,15 @@ function compatibilityFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Res
     }
     await persist();return json({ok:true});
    }
-   const task=state.data.tasks.find(row=>row.id===body.id&&row.deletedAt===null);if(!task)return json({error:'not_found'},404);
+   const task=state.data.tasks.find(row=>row.id===body.id&&row.deletedAt===null);
+   if(!task){
+    const response=await baseFetch('/api/vault/share',{cache:'no-store'});if(!response.ok)return response;
+    const payload=await response.json() as {shares:Array<{ownerId:string;revision:number;tasks:VaultTask[]}>};
+    const share=payload.shares.find(item=>item.tasks.some(row=>row.id===body.id));if(!share)return json({error:'not_found'},404);
+    const change=action==='rename'?{title:body.title}:action==='toggle'?{done:body.done}:action==='note'?{note:body.note}:action==='color'?{color:body.color}:null;
+    if(!change)return json({error:'unsupported'},400);
+    return baseFetch('/api/vault/share',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'update',ownerId:share.ownerId,revision:share.revision,taskId:body.id,...change})});
+   }
    if(action==='move'){
     const parentId=body.parentId;
     if(parentId!==null&&typeof parentId!=='string')return json({error:'invalid'},400);
@@ -270,11 +285,31 @@ function compatibilityFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Res
   }
   if(url.pathname==='/api/journals'&&method==='POST'){const date=String(body.date||''),text=String(body.text??body.content??'');const content=text.trim()?text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>'):'';state.data.journals[date]={content,updatedAt:dateNow()};await persist();return json({ok:true,updatedAt:state.data.journals[date].updatedAt})}
   if(url.pathname==='/api/details'&&method==='GET'){
-   const taskId=params.get('taskId')||'',detail=state.data.details[taskId]||{description:'',attachments:[]},attachmentId=params.get('id');
+   const taskId=params.get('taskId')||'',attachmentId=params.get('id');
+   if(!state.data.tasks.some(task=>task.id===taskId)){
+    const response=await baseFetch('/api/vault/share',{cache:'no-store'});if(!response.ok)return response;
+    const payload=await response.json() as {shares:Array<{ownerId:string;tasks:VaultTask[];details:Record<string,{description:string;attachments:VaultAttachment[]}>}>};
+    const share=payload.shares.find(item=>item.tasks.some(task=>task.id===taskId));if(!share)return json({error:'not_found'},404);
+    const detail=share.details[taskId]||{description:'',attachments:[]};
+    if(!attachmentId)return json(detail);
+    const item=detail.attachments.find(row=>row.id===attachmentId&&row.kind==='file');if(!item)return json({error:'not_found'},404);
+    const file=await baseFetch(`/api/vault/share/attachments/${encodeURIComponent(item.id)}?owner=${encodeURIComponent(share.ownerId)}`,{cache:'no-store'});if(!file.ok)return file;
+    return new Response(await file.arrayBuffer(),{headers:{'Content-Type':item.mime||'application/octet-stream','Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(item.name)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+   }
+   const detail=state.data.details[taskId]||{description:'',attachments:[]};
    if(attachmentId){const item=detail.attachments.find(row=>row.id===attachmentId);if(!item||!item.encrypted)return json({error:'not_found'},404);const response=await baseFetch(`/api/vault/attachments/${item.id}`,{cache:'no-store'});if(!response.ok)return response;const ciphertext=new Uint8Array(await response.arrayBuffer());const plain=await decryptAttachment(state.key,item.encrypted,ciphertext);return new Response(plain as unknown as BodyInit,{headers:{'Content-Type':item.mime||'application/octet-stream','Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(item.name)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})}
    return json({description:detail.description,attachments:detail.attachments});
   }
   if(url.pathname==='/api/details'&&method==='POST'){
+   const requestedTaskId=String(body.taskId||'');
+   if(!state.data.tasks.some(task=>task.id===requestedTaskId)){
+    const response=await baseFetch('/api/vault/share',{cache:'no-store'});if(!response.ok)return response;
+    const payload=await response.json() as {shares:Array<{ownerId:string;revision:number;tasks:VaultTask[]}>};
+    const share=payload.shares.find(item=>item.tasks.some(task=>task.id===requestedTaskId));
+    if(!share)return json({error:'not_found'},404);
+    if(body.action!=='description'||typeof body.description!=='string')return json({error:'unsupported'},400);
+    return baseFetch('/api/vault/share',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'update',ownerId:share.ownerId,revision:share.revision,taskId:requestedTaskId,description:body.description})});
+   }
    const taskId=String(body.taskId||''),detail=state.data.details[taskId]??={description:'',attachments:[]},task=state.data.tasks.find(row=>row.id===taskId);if(body.action==='description'){const before=detail.description;detail.description=String(body.description||'');if(task&&before!==detail.description)log(state.data,task,'described',before,detail.description)}else if(body.action==='link'){let link:URL;try{link=new URL(String(body.url))}catch{return json({error:'invalid_url'},400)}const item:VaultAttachment={id:id(),kind:'link',name:link.hostname,url:link.toString(),mime:null,size:null,width:null,height:null,createdAt:dateNow()};detail.attachments.push(item);if(task)log(state.data,task,'attached',null,item.url)}else return json({error:'invalid'},400);await persist();return json({ok:true});
   }
   if(url.pathname==='/api/details'&&method==='PUT'){
