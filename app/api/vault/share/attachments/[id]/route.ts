@@ -33,8 +33,8 @@ export async function GET(request:Request,context:{params:Promise<{id:string}>})
 export async function PUT(request:Request,context:{params:Promise<{id:string}>}){
  const user=await getChatGPTUser();
  if(!user||user.isGuest)return reply({error:'unauthorized'},401);
- const {validPost}=await import('../../../../../lib/collaboration');
- if(!validPost(request))return reply({error:'invalid'},403);
+ const {appConfig}=await import('@/lib/runtime-config');
+ if(request.headers.get('origin')!==appConfig('ORIGIN')||request.headers.get('content-type')!=='application/octet-stream')return reply({error:'invalid'},403);
  const {id}=await context.params,params=new URL(request.url).searchParams;
  const owner=params.get('owner'),taskId=params.get('taskId'),revision=Number(params.get('revision'));
  const length=Number(request.headers.get('content-length'));

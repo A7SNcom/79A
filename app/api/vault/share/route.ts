@@ -13,7 +13,7 @@ export async function POST(request:Request){
  if(!user||user.isGuest)return reply({error:'unauthorized'},401);
  if(!validPost(request))return reply({error:'invalid'},403);
  try{
-  const body=await request.json() as {action?:string;taskId?:unknown;token?:unknown;ownerId?:unknown;revision?:unknown;title?:unknown;done?:unknown;description?:unknown;note?:unknown;color?:unknown;startDate?:unknown;dueDate?:unknown;repeat?:unknown;repeatInterval?:unknown;createTitle?:unknown;createNote?:unknown;archive?:unknown};
+  const body=await request.json() as {action?:string;taskId?:unknown;token?:unknown;ownerId?:unknown;revision?:unknown;title?:unknown;done?:unknown;description?:unknown;note?:unknown;color?:unknown;startDate?:unknown;dueDate?:unknown;repeat?:unknown;repeatInterval?:unknown;createTitle?:unknown;createNote?:unknown;archive?:unknown;removeAttachment?:unknown};
   await env.DB!.prepare('CREATE TABLE IF NOT EXISTS encrypted_share_invites (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, task_id TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL, revoked_at INTEGER)').run();
   await env.DB!.prepare('CREATE TABLE IF NOT EXISTS encrypted_share_members (owner_id TEXT NOT NULL, task_id TEXT NOT NULL, user_id TEXT NOT NULL, joined_at INTEGER NOT NULL, PRIMARY KEY(owner_id,task_id,user_id))').run();
   if(body.action==='join'){
@@ -49,6 +49,21 @@ export async function POST(request:Request){
    while(cursor&&!ancestors.has(cursor.id)){ancestors.add(cursor.id);cursor=cursor.parentId?vault.tasks.find(row=>row.id===cursor?.parentId):undefined}
    const authorizedRoots=member.results.map(row=>row.task_id).filter(id=>ancestors.has(id));
    const before={title:task.title,done:task.done,note:task.isNote,color:task.color,start:task.startDate,end:task.dueDate,daily:task.isDaily,weekly:task.isWeekly,interval:task.repeatInterval??null,description:vault.details[task.id]?.description??''};
+   if(validId(body.removeAttachment)){
+    const detail=vault.details[task.id],index=detail?.attachments.findIndex(item=>item.id===body.removeAttachment)??-1;
+    if(index<0)return reply({error:'not_found'},404);
+    const [removed]=detail.attachments.splice(index,1),now=Date.now();
+    vault.activity.push({id:crypto.randomUUID(),taskId:task.id,actorName:(await actorName(user))||'مستخدم حصى',action:'detached',taskTitle:task.title,beforeValue:removed.name,afterValue:null,createdAt:now});
+    const ciphertext=JSON.stringify(encryptUserVault(body.ownerId,vault)),placeholders=authorizedRoots.map(()=>'?').join(',');
+    const saved=await env.DB!.prepare(`UPDATE server_encrypted_vaults SET ciphertext=?,revision=revision+1,updated_at=? WHERE user_id=? AND revision=? AND EXISTS(SELECT 1 FROM encrypted_share_members WHERE owner_id=? AND user_id=? AND task_id IN (${placeholders}))`).bind(ciphertext,now,body.ownerId,body.revision,body.ownerId,user.userId,...authorizedRoots).run();
+    if(!saved.meta.changes)return reply({error:'conflict'},409);
+    if(removed.kind==='file'){
+     const file=await env.DB!.prepare('SELECT object_key FROM server_encrypted_attachments WHERE owner_id=? AND id=?').bind(body.ownerId,removed.id).first<{object_key:string}>();
+     await env.DB!.prepare('DELETE FROM server_encrypted_attachments WHERE owner_id=? AND id=?').bind(body.ownerId,removed.id).run();
+     if(file)await env.BUCKET!.delete(file.object_key).catch(()=>{});
+    }
+    return reply({ok:true});
+   }
    if(body.archive===true){
     const subtree=new Set([task.id]);let previous=0;
     while(previous!==subtree.size){previous=subtree.size;for(const child of vault.tasks)if(child.parentId&&subtree.has(child.parentId))subtree.add(child.id)}
