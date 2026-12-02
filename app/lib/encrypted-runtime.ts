@@ -165,6 +165,8 @@ function compatibilityFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Res
   if(url.pathname==='/api/tasks'&&method==='POST'){
    const action=body.action as string;
    if(action==='create'){
+    const parent=body.parentId?state.data.tasks.find(row=>row.id===body.parentId&&row.deletedAt===null):null;
+    if(body.parentId&&(!parent||parent.isDaily||parent.isWeekly||parent.repeatInterval))return json({error:'invalid_parent'},400);
     const task=taskDefaults(String(body.title||'').trim(),body.parentId??null,body.done?1:0,body.note?1:0,dateNow());if(!task.title)return json({error:'invalid'},400);task.dueDate=body.dueDate??null;state.data.tasks.push(task);log(state.data,task,'created');if(task.done)log(state.data,task,'completed','0','1');await persist();return json(task);
    }
    if(action==='reorder'&&Array.isArray(body.ids)){
@@ -207,7 +209,7 @@ function compatibilityFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Res
     if(parentId!==null&&typeof parentId!=='string')return json({error:'invalid'},400);
     const liveTasks=new Map(state.data.tasks.filter(row=>row.deletedAt===null).map(row=>[row.id,row]));
     const parent=parentId===null?undefined:liveTasks.get(parentId);
-    if((parentId!==null&&!parent)||(parent&&(parent.isDaily||parent.isWeekly))){
+    if((parentId!==null&&!parent)||(parent&&(parent.isDaily||parent.isWeekly||parent.repeatInterval))){
      return json({error:'invalid_destination'},409);
     }
     const seen=new Set([task.id]);
@@ -230,10 +232,11 @@ function compatibilityFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Res
    else if(action==='note'){task.isNote=body.note?1:0;}
    else if(action==='rename'){const previous=task.title;task.title=String(body.title||'').trim();log(state.data,task,'edited',previous,task.title);}
    else if(action==='schedule'){
-    const before=JSON.stringify({start:task.startDate,end:task.dueDate,daily:task.isDaily,weekly:task.isWeekly});const oldDaily=task.isDaily,oldWeekly=task.isWeekly,oldInterval=task.repeatInterval??null;
-    task.startDate=body.startDate??null;const repeat=body.repeat;task.isDaily=repeat==='daily'?1:0;task.isWeekly=repeat==='weekly'?1:0;task.dueDate=body.dueDate??null;task.repeatInterval=body.repeatInterval??null;
+    if(body.repeatInterval!=null&&body.repeatInterval!=='monthly'&&(!Number.isSafeInteger(body.repeatInterval)||body.repeatInterval<1||body.repeatInterval>36500))return json({error:'invalid_recurrence'},400);
+    const before=JSON.stringify({start:task.startDate,end:task.dueDate,daily:task.isDaily,weekly:task.isWeekly,interval:task.repeatInterval??null});const oldDaily=task.isDaily,oldWeekly=task.isWeekly,oldInterval=task.repeatInterval??null;
+    task.startDate=body.startDate??null;const repeat=body.repeat;task.isDaily=repeat==='daily'?1:0;task.isWeekly=repeat==='weekly'?1:0;task.dueDate=body.dueDate??null;task.repeatInterval=body.repeatInterval===undefined?(task.repeatInterval??null):body.repeatInterval;
     const changed=oldDaily!==task.isDaily||oldWeekly!==task.isWeekly||oldInterval!==task.repeatInterval;if(task.isDaily||task.isWeekly||task.repeatInterval){if(changed||task.repeatSince===null)task.repeatSince=dateNow();task.dailyAnchor??=task.isDaily?(task.repeatSince??task.createdAt):null;task.weeklyAnchor??=task.isWeekly?(task.repeatSince??task.createdAt):null;task.scheduleEpoch=changed?`${task.repeatInterval?'interval':task.isDaily?'daily':'weekly'}:${task.repeatSince}`:(task.scheduleEpoch??(task.isDaily?'daily':'weekly'))}else{task.repeatSince=null;task.scheduleEpoch=null}
-    if(changed)task.done=0;const after=JSON.stringify({start:task.startDate,end:task.dueDate,daily:task.isDaily,weekly:task.isWeekly,...(changed&&(task.isDaily||task.isWeekly)?{epoch:task.scheduleEpoch}:{})});log(state.data,task,'scheduled',before,after);
+    if(changed)task.done=0;const after=JSON.stringify({start:task.startDate,end:task.dueDate,daily:task.isDaily,weekly:task.isWeekly,interval:task.repeatInterval,...(changed&&(task.isDaily||task.isWeekly||task.repeatInterval)?{epoch:task.scheduleEpoch}:{})});log(state.data,task,'scheduled',before,after);
    }
    else if(action==='color'){task.color=body.color??null;}
    else if(action==='archive'){const subtree=new Set([task.id]);let changed=true;while(changed){changed=false;for(const child of state.data.tasks)if(child.parentId&&subtree.has(child.parentId)&&!subtree.has(child.id)){subtree.add(child.id);changed=true}}const now=dateNow(),batch=id();for(const row of state.data.tasks)if(subtree.has(row.id)&&row.deletedAt===null){row.deletedAt=now;row.archivedBy=batch}log(state.data,task,'archived',task.title,null);}
