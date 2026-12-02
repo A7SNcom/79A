@@ -25,7 +25,7 @@ export function MotionPresence({children,collapse=false}:{children:ReactNode,col
   const current=targets.map(node=>({opacity:getComputedStyle(node).opacity,transform:getComputedStyle(node).transform,height:node.getBoundingClientRect().height}));
   const interrupted=animations.current.length>0;
   animations.current.forEach(a=>a.cancel());
-  if(reducedMotion()||!el.animate){if(!present)setMounted(false);return}
+  if(reducedMotion()||!el.animate){animations.current=[];el.inert=!present;if(!present)setMounted(false);return}
   const running=targets.map((node,i)=>{
    const from=current[i];
    const frames=collapse
@@ -34,7 +34,7 @@ export function MotionPresence({children,collapse=false}:{children:ReactNode,col
    return node.animate(frames,{duration:present?440:320,easing:present?easeOut:easeIn,fill:'both'});
   });
   animations.current=running;
-  if(!present)el.inert=true;else el.inert=false;
+  el.inert=!present;
   Promise.all(running.map(a=>a.finished)).then(()=>{if(!live)return;if(!present)setMounted(false);running.forEach(a=>a.cancel());animations.current=[]}).catch(()=>{});
   return()=>{live=false};
  },[present,mounted,collapse]);
