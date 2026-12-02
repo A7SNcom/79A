@@ -172,6 +172,12 @@ function compatibilityFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Res
   if(url.pathname==='/api/tasks'&&method==='POST'){
    const action=body.action as string;
    if(action==='create'){
+    if(body.parentId&&!state.data.tasks.some(task=>task.id===body.parentId)){
+     const response=await baseFetch('/api/vault/share',{cache:'no-store'});if(!response.ok)return response;
+     const payload=await response.json() as {shares:Array<{ownerId:string;revision:number;tasks:VaultTask[]}>};
+     const share=payload.shares.find(item=>item.tasks.some(task=>task.id===body.parentId));if(!share)return json({error:'not_found'},404);
+     return baseFetch('/api/vault/share',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'update',ownerId:share.ownerId,revision:share.revision,taskId:body.parentId,createTitle:body.title,createNote:body.note})});
+    }
     const parent=body.parentId?state.data.tasks.find(row=>row.id===body.parentId&&row.deletedAt===null):null;
     if(body.parentId&&(!parent||parent.isDaily||parent.isWeekly||parent.repeatInterval))return json({error:'invalid_parent'},400);
     const task=taskDefaults(String(body.title||'').trim(),body.parentId??null,body.done?1:0,body.note?1:0,dateNow());if(!task.title)return json({error:'invalid'},400);task.dueDate=body.dueDate??null;state.data.tasks.push(task);log(state.data,task,'created');if(task.done)log(state.data,task,'completed','0','1');await persist();return json(task);
@@ -215,7 +221,7 @@ function compatibilityFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Res
     const response=await baseFetch('/api/vault/share',{cache:'no-store'});if(!response.ok)return response;
     const payload=await response.json() as {shares:Array<{ownerId:string;revision:number;tasks:VaultTask[]}>};
     const share=payload.shares.find(item=>item.tasks.some(row=>row.id===body.id));if(!share)return json({error:'not_found'},404);
-    const change=action==='rename'?{title:body.title}:action==='toggle'?{done:body.done}:action==='note'?{note:body.note}:action==='color'?{color:body.color}:null;
+    const change=action==='rename'?{title:body.title}:action==='toggle'?{done:body.done}:action==='note'?{note:body.note}:action==='color'?{color:body.color}:action==='schedule'?{startDate:body.startDate,dueDate:body.dueDate,repeat:body.repeat,repeatInterval:body.repeatInterval??null}:action==='archive'?{archive:true}:null;
     if(!change)return json({error:'unsupported'},400);
     return baseFetch('/api/vault/share',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'update',ownerId:share.ownerId,revision:share.revision,taskId:body.id,...change})});
    }
@@ -261,7 +267,16 @@ function compatibilityFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Res
   if(url.pathname==='/api/views'&&method==='GET')return json(state.data.viewPositions);
   if(url.pathname==='/api/profile'&&method==='GET')return json(state.data.profile);
   if(url.pathname==='/api/profile'&&method==='POST'){state.data.profile.name=String(body.name||'').trim()||null;await persist();return json(state.data.profile)}
-  if(url.pathname==='/api/activity'&&method==='GET')return json(filteredActivity(state.data,params));
+  if(url.pathname==='/api/activity'&&method==='GET'){
+   const taskId=params.get('taskId');
+   if(taskId&&!state.data.tasks.some(task=>task.id===taskId)){
+    const response=await baseFetch('/api/vault/share',{cache:'no-store'});if(!response.ok)return response;
+    const payload=await response.json() as {shares:Array<{tasks:VaultTask[];activity:VaultActivity[]}>};
+    const share=payload.shares.find(item=>item.tasks.some(task=>task.id===taskId));if(!share)return json({error:'not_found'},404);
+    return json(filteredActivity({...emptyEncryptedAppData(),tasks:share.tasks,activity:share.activity},params));
+   }
+   return json(filteredActivity(state.data,params));
+  }
   if(url.pathname==='/api/tasks/deleted'&&method==='GET'){
    await syncRemote(state);
    const parentId=params.get('parentId')||null;
@@ -313,6 +328,14 @@ function compatibilityFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Res
    const taskId=String(body.taskId||''),detail=state.data.details[taskId]??={description:'',attachments:[]},task=state.data.tasks.find(row=>row.id===taskId);if(body.action==='description'){const before=detail.description;detail.description=String(body.description||'');if(task&&before!==detail.description)log(state.data,task,'described',before,detail.description)}else if(body.action==='link'){let link:URL;try{link=new URL(String(body.url))}catch{return json({error:'invalid_url'},400)}const item:VaultAttachment={id:id(),kind:'link',name:link.hostname,url:link.toString(),mime:null,size:null,width:null,height:null,createdAt:dateNow()};detail.attachments.push(item);if(task)log(state.data,task,'attached',null,item.url)}else return json({error:'invalid'},400);await persist();return json({ok:true});
   }
   if(url.pathname==='/api/details'&&method==='PUT'){
+   const requestedTaskId=params.get('taskId')||'';
+   if(!state.data.tasks.some(task=>task.id===requestedTaskId)){
+    const response=await baseFetch('/api/vault/share',{cache:'no-store'});if(!response.ok)return response;
+    const payload=await response.json() as {shares:Array<{ownerId:string;revision:number;tasks:VaultTask[]}>};
+    const share=payload.shares.find(item=>item.tasks.some(task=>task.id===requestedTaskId));if(!share)return json({error:'not_found'},404);
+    const fileId=id(),query=new URLSearchParams({owner:share.ownerId,taskId:requestedTaskId,revision:String(share.revision),name:params.get('name')||'file',mime:original.headers.get('content-type')||'application/octet-stream'});
+    return baseFetch(`/api/vault/share/attachments/${fileId}?${query}`,{method:'PUT',headers:{'Content-Type':'application/octet-stream'},body:await original.arrayBuffer()});
+   }
    const taskId=params.get('taskId')||'',name=params.get('name')||'file',mime=original.headers.get('content-type')||'application/octet-stream';const plain=new Uint8Array(await original.arrayBuffer());const fileId=id();const encrypted=await encryptAttachment(state.key,fileId,plain);const stored=await baseFetch(`/api/vault/attachments/${fileId}`,{method:'PUT',headers:{'Content-Type':'application/octet-stream'},body:encrypted.ciphertext as unknown as BodyInit,cache:'no-store'});if(!stored.ok)return stored;const detail=state.data.details[taskId]??={description:'',attachments:[]};detail.attachments.push({id:fileId,kind:'file',name,url:null,mime,size:plain.length,width:Number(params.get('width'))||null,height:Number(params.get('height'))||null,createdAt:dateNow(),encrypted:encrypted.envelope});const task=state.data.tasks.find(row=>row.id===taskId);if(task)log(state.data,task,'attached',null,name);plain.fill(0);await persist();return json({id:fileId});
   }
   if(url.pathname==='/api/details'&&method==='DELETE'){

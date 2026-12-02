@@ -1,10 +1,10 @@
 import {env} from '@/lib/selfhost-storage';
 import {decryptUserVault,encryptUserVault,isManagedVaultData} from '@/lib/server-encryption';
-import {isTaskColor} from '@/app/lib/task-options';
+import {isDateOnly,isTaskColor} from '@/app/lib/task-options';
 import {intervalOccurrence,recurrenceKey,saudiDate} from '@/app/lib/recurrence';
 import type {EncryptedAppData} from '@/app/lib/encrypted-vault-model';
 import {getChatGPTUser} from '../../../chatgpt-auth';
-import {hashToken,newToken,reply,validId,validPost} from '../../../lib/collaboration';
+import {actorName,hashToken,newToken,reply,validId,validPost} from '../../../lib/collaboration';
 
 export const dynamic='force-dynamic';
 
@@ -13,7 +13,7 @@ export async function POST(request:Request){
  if(!user||user.isGuest)return reply({error:'unauthorized'},401);
  if(!validPost(request))return reply({error:'invalid'},403);
  try{
-  const body=await request.json() as {action?:string;taskId?:unknown;token?:unknown;ownerId?:unknown;revision?:unknown;title?:unknown;done?:unknown;description?:unknown;note?:unknown;color?:unknown};
+  const body=await request.json() as {action?:string;taskId?:unknown;token?:unknown;ownerId?:unknown;revision?:unknown;title?:unknown;done?:unknown;description?:unknown;note?:unknown;color?:unknown;startDate?:unknown;dueDate?:unknown;repeat?:unknown;repeatInterval?:unknown;createTitle?:unknown;createNote?:unknown;archive?:unknown};
   await env.DB!.prepare('CREATE TABLE IF NOT EXISTS encrypted_share_invites (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, task_id TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL, revoked_at INTEGER)').run();
   await env.DB!.prepare('CREATE TABLE IF NOT EXISTS encrypted_share_members (owner_id TEXT NOT NULL, task_id TEXT NOT NULL, user_id TEXT NOT NULL, joined_at INTEGER NOT NULL, PRIMARY KEY(owner_id,task_id,user_id))').run();
   if(body.action==='join'){
@@ -48,8 +48,40 @@ export async function POST(request:Request){
    let cursor:typeof task|undefined=task;
    while(cursor&&!ancestors.has(cursor.id)){ancestors.add(cursor.id);cursor=cursor.parentId?vault.tasks.find(row=>row.id===cursor?.parentId):undefined}
    const authorizedRoots=member.results.map(row=>row.task_id).filter(id=>ancestors.has(id));
+   const before={title:task.title,done:task.done,note:task.isNote,color:task.color,start:task.startDate,end:task.dueDate,daily:task.isDaily,weekly:task.isWeekly,interval:task.repeatInterval??null,description:vault.details[task.id]?.description??''};
+   if(body.archive===true){
+    const subtree=new Set([task.id]);let previous=0;
+    while(previous!==subtree.size){previous=subtree.size;for(const child of vault.tasks)if(child.parentId&&subtree.has(child.parentId))subtree.add(child.id)}
+    const now=Date.now(),batch=crypto.randomUUID();
+    for(const child of vault.tasks)if(subtree.has(child.id)&&child.deletedAt===null){child.deletedAt=now;child.archivedBy=batch}
+    vault.activity.push({id:crypto.randomUUID(),taskId:task.id,actorName:(await actorName(user))||'مستخدم حصى',action:'archived',taskTitle:task.title,beforeValue:task.title,afterValue:null,createdAt:now});
+    const ciphertext=JSON.stringify(encryptUserVault(body.ownerId,vault)),placeholders=authorizedRoots.map(()=>'?').join(',');
+    const saved=await env.DB!.prepare(`UPDATE server_encrypted_vaults SET ciphertext=?,revision=revision+1,updated_at=? WHERE user_id=? AND revision=? AND EXISTS(SELECT 1 FROM encrypted_share_members WHERE owner_id=? AND user_id=? AND task_id IN (${placeholders}))`).bind(ciphertext,now,body.ownerId,body.revision,body.ownerId,user.userId,...authorizedRoots).run();
+    if(!saved.meta.changes)return reply({error:'conflict'},409);
+    return reply({ok:true});
+   }
+   if(typeof body.createTitle==='string'&&body.createTitle.trim()&&body.createTitle.length<=10000){
+    if(task.isDaily||task.isWeekly||task.repeatInterval)return reply({error:'invalid_parent'},409);
+    const child={id:crypto.randomUUID(),parentId:task.id,title:body.createTitle.trim(),done:0,createdAt:Date.now(),deletedAt:null,startDate:null,dueDate:null,color:null,isDaily:0,isWeekly:0,repeatSince:null,dailyAnchor:null,weeklyAnchor:null,isNote:body.createNote===true?1:0,sortOrder:null};
+    vault.tasks.push(child);
+    vault.activity.push({id:crypto.randomUUID(),taskId:child.id,actorName:(await actorName(user))||'مستخدم حصى',action:'created',taskTitle:child.title,beforeValue:null,afterValue:null,createdAt:Date.now()});
+    if(!child.isNote)task.done=0;
+    const ciphertext=JSON.stringify(encryptUserVault(body.ownerId,vault)),placeholders=authorizedRoots.map(()=>'?').join(',');
+    const saved=await env.DB!.prepare(`UPDATE server_encrypted_vaults SET ciphertext=?,revision=revision+1,updated_at=? WHERE user_id=? AND revision=? AND EXISTS(SELECT 1 FROM encrypted_share_members WHERE owner_id=? AND user_id=? AND task_id IN (${placeholders}))`).bind(ciphertext,Date.now(),body.ownerId,body.revision,body.ownerId,user.userId,...authorizedRoots).run();
+    if(!saved.meta.changes)return reply({error:'conflict'},409);
+    return reply(child);
+   }
    if(typeof body.description==='string'&&body.description.length<=20000){const detail=vault.details[task.id]??={description:'',attachments:[]};detail.description=body.description}
    else if(typeof body.title==='string'&&body.title.trim()&&body.title.length<=10000)task.title=body.title.trim();
+   else if(body.repeat!==undefined){
+    if(!['none','daily','weekly'].includes(String(body.repeat))||!isDateOnly(body.startDate)||!isDateOnly(body.dueDate)||
+       (body.startDate&&body.dueDate&&body.startDate>body.dueDate)||
+       (body.repeatInterval!=null&&body.repeatInterval!=='monthly'&&(!Number.isSafeInteger(body.repeatInterval)||Number(body.repeatInterval)<1||Number(body.repeatInterval)>36500)))return reply({error:'invalid'},400);
+    const daily=body.repeat==='daily'?1:0,weekly=body.repeat==='weekly'?1:0,interval=body.repeatInterval as 'monthly'|number|null;
+    const changed=task.isDaily!==daily||task.isWeekly!==weekly||(task.repeatInterval??null)!==interval;
+    task.startDate=body.startDate;task.dueDate=body.dueDate;task.isDaily=daily;task.isWeekly=weekly;task.repeatInterval=interval;
+    if(changed){task.repeatSince=daily||weekly||interval?Date.now():null;task.scheduleEpoch=task.repeatSince?`${interval?'interval':daily?'daily':'weekly'}:${task.repeatSince}`:null;task.done=0}
+   }
    else if(typeof body.note==='boolean')task.isNote=body.note?1:0;
    else if(body.color!==undefined&&isTaskColor(body.color))task.color=body.color;
    else if(typeof body.done==='boolean'){
@@ -64,6 +96,10 @@ export async function POST(request:Request){
     }else task.done=done;
    }
    else return reply({error:'invalid'},400);
+   const action=typeof body.description==='string'?'described':typeof body.title==='string'?'edited':typeof body.note==='boolean'?'note':body.color!==undefined?'colored':typeof body.done==='boolean'?(body.done?'completed':'reopened'):'scheduled';
+   const after={title:task.title,done:task.done,note:task.isNote,color:task.color,start:task.startDate,end:task.dueDate,daily:task.isDaily,weekly:task.isWeekly,interval:task.repeatInterval??null,description:vault.details[task.id]?.description??''};
+   const values=action==='scheduled'?[JSON.stringify(before),JSON.stringify(after)]:action==='edited'?[before.title,after.title]:action==='described'?[before.description,after.description]:action==='colored'?[before.color,after.color]:[null,null];
+   vault.activity.push({id:crypto.randomUUID(),taskId:task.id,actorName:(await actorName(user))||'مستخدم حصى',action,taskTitle:task.title,beforeValue:values[0],afterValue:values[1],createdAt:Date.now()});
    const ciphertext=JSON.stringify(encryptUserVault(body.ownerId,vault));
    const placeholders=authorizedRoots.map(()=>'?').join(',');
    const updated=await env.DB!.prepare(`UPDATE server_encrypted_vaults SET ciphertext=?,revision=revision+1,updated_at=? WHERE user_id=? AND revision=? AND EXISTS(SELECT 1 FROM encrypted_share_members WHERE owner_id=? AND user_id=? AND task_id IN (${placeholders}))`).bind(ciphertext,Date.now(),body.ownerId,body.revision,body.ownerId,user.userId,...authorizedRoots).run();
