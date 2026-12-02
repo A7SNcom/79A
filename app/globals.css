@@ -447,3 +447,12 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .archived-view-overlay{z-index:40}.archived-view{width:min(100%,680px);max-height:min(85dvh,850px);overflow-y:auto}.archived-view h2{overflow-wrap:anywhere;margin:18px 0 6px;padding-left:28px}.archived-view-path{display:flex;align-items:center;gap:3px;overflow-x:auto;white-space:nowrap;padding-left:34px}.archived-view-path>span{display:inline-flex;align-items:center;flex:none}.archived-view-path .crumb{max-width:140px}.archived-view-path .crumb[aria-current=page]{font-weight:600;color:var(--ink)}.archived-view-meta{margin:6px 0;color:var(--muted);font-size:13px}.archived-view-description{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:20px;line-height:1.7}.archived-view-attachments{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.archived-view-attachments a{display:inline-flex;align-items:center;gap:7px;max-width:100%;padding:9px 12px;background:var(--soft);color:var(--ink);overflow-wrap:anywhere;text-decoration:none}.archived-view-children{grid-template-columns:1fr;margin-top:20px;gap:10px}.archived-child{position:relative;display:flex;align-items:center;gap:10px;width:100%;min-height:68px;padding:16px;border:0;color:var(--ink);text-align:right;cursor:pointer}.archived-child .task-title{position:relative;z-index:1}.archived-child>svg{position:relative;z-index:1;flex:none}
 
 .conversion-notice{margin:6px 4px 0;padding:6px 10px;background:var(--surface);color:var(--ink);font-size:13px;box-shadow:0 2px 8px #00000014}
+
+/* The date picker keeps its borders and focus outlines inside the visible panel. */
+.date-dialog{clip-path:none;border:1px solid var(--border);border-radius:14px;padding:20px;overscroll-behavior:contain}
+.date-dialog .date-tab{clip-path:none;border-radius:10px}
+.date-dialog .date-tab.selected{box-shadow:inset 0 0 0 1px var(--muted)}
+.date-dialog .calendar-viewport{padding:2px}
+.date-dialog .calendar-slide{padding:1px}
+
+.recurrence-dialog{width:min(100%,352px);display:grid;gap:8px}.recurrence-dialog h2{margin:0 0 12px}.recurrence-option{padding:12px;text-align:right;background:var(--soft);color:var(--ink);border:1px solid var(--border)}.recurrence-option[aria-pressed=true]{border-color:var(--ink)}

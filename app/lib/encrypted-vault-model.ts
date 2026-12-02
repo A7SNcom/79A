@@ -6,7 +6,7 @@ export type VaultTask = {
   startDate: string | null; dueDate: string | null; color: string | null; isDaily: number; isWeekly: number;
   repeatSince: number | null; dailyAnchor: number | null; weeklyAnchor: number | null; isNote: number;
   dailyCompleted?: number | null; sortOrder: number | null; canShare?: number; scheduleEpoch?: string | null;
-  archivedBy?: string | null;
+  archivedBy?: string | null; repeatInterval?: 'monthly' | number | null;
 };
 
 export type VaultActivity = {

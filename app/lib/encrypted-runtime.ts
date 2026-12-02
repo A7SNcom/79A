@@ -3,7 +3,7 @@
 import { decryptAttachment, decryptVault, encryptAttachment, encryptVault, type AttachmentEnvelope, type VaultEnvelope } from './e2ee';
 import { assertEncryptedAppData, emptyEncryptedAppData, type EncryptedAppData, type VaultActivity, type VaultAttachment, type VaultTask } from './encrypted-vault-model';
 import { VIEW_IDS } from './view-order';
-import { recurrenceKey, saudiDate } from './recurrence';
+import { intervalOccurrence, recurrenceKey, saudiDate } from './recurrence';
 
 let nativeFetch: typeof fetch | null = null;
 function baseFetch(input:RequestInfo|URL,init?:RequestInit){if(!nativeFetch)nativeFetch=window.fetch.bind(window);return nativeFetch(input,init)}
@@ -13,7 +13,7 @@ type LegacyExport = { tasks: VaultTask[]; details: Array<{taskId:string,descript
 type Runtime = { key:CryptoKey; vaultId:string; data:EncryptedAppData; revision:number; queue:Promise<void>; requestQueue:Promise<void>; stopped:boolean };
 let runtime:Runtime|null=null;
 const json = (body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
-type RequestBody = { action?: string; title?: string; parentId?: string | null; done?: boolean; note?: boolean; dueDate?: string | null; ids?: string[]; id?: string; startDate?: string | null; repeat?: string; color?: string | null; name?: string; date?: string; content?: string; description?: string; url?: string; text?: string; taskId?: string };
+type RequestBody = { action?: string; title?: string; parentId?: string | null; done?: boolean; note?: boolean; dueDate?: string | null; ids?: string[]; id?: string; startDate?: string | null; repeat?: string; repeatInterval?: 'monthly' | number | null; color?: string | null; name?: string; date?: string; content?: string; description?: string; url?: string; text?: string; taskId?: string };
 const readBody = async (request:unknown): Promise<RequestBody> => { try { const copy=(request as {clone:()=>{text:()=>Promise<string>}}).clone();return JSON.parse(await copy.text()) as RequestBody; } catch { return {}; } };
 const id = () => crypto.randomUUID();
 const dateNow = () => Date.now();
@@ -21,6 +21,7 @@ const taskDefaults = (title:string,parentId:string|null,done:number,isNote:numbe
 function taskRows(data:EncryptedAppData){
  const today=saudiDate(),week=recurrenceKey('weekly',today);
  return data.tasks.filter(task=>task.deletedAt===null).sort((a,b)=>(a.sortOrder??a.createdAt)-(b.sortOrder??b.createdAt)||a.createdAt-b.createdAt||a.id.localeCompare(b.id)).map(task=>{
+  if(task.repeatInterval){const occurrence=intervalOccurrence(saudiDate(task.repeatSince??task.createdAt),today,task.repeatInterval);const done=occurrence?data.recurrenceChecks.find(row=>row.taskId===task.id&&row.kind===task.scheduleEpoch&&row.date===occurrence)?.done??0:0;return {...task,done}}
   if(!task.isDaily&&!task.isWeekly)return task;
   const kind=task.isDaily?'daily':'weekly';
   const schedule=[...data.activity].reverse().find(item=>item.taskId===task.id&&item.action==='scheduled'&&item.createdAt===task.repeatSince);
@@ -78,7 +79,7 @@ async function importLegacyData(vaultId:string,key:CryptoKey,data:EncryptedAppDa
  const importedTasks=legacy.tasks.map(task=>{
   let scheduleEpoch:string|null=null;
   if(task.isDaily||task.isWeekly){const last=[...legacy.activity].reverse().find(item=>item.taskId===task.id&&item.action==='scheduled');try{const value=JSON.parse(last?.afterValue||'{}');if(typeof value.epoch==='string')scheduleEpoch=value.epoch}catch{}}
-  return {...task,dueDate:task.isDaily?null:task.dueDate,canShare:0,scheduleEpoch};
+  return {...task,canShare:0,scheduleEpoch};
  });
  const taskIds=new Set(data.tasks.map(task=>task.id));
  for(const task of importedTasks){if(!taskIds.has(task.id)){data.tasks.push(task);taskIds.add(task.id)}}
@@ -225,13 +226,13 @@ function compatibilityFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Res
     if(parent&&!task.isNote)parent.done=0;
     log(state.data,task,'moved',before,parentId);
    }
-   else if(action==='toggle'&&typeof body.done==='boolean'){const value=body.done?1:0;if(task.isDaily||task.isWeekly){const kind=task.isDaily?'daily':'weekly',storedKind=task.scheduleEpoch||kind,date=recurrenceKey(kind,saudiDate());const existing=state.data.recurrenceChecks.find(row=>row.taskId===task.id&&row.kind===storedKind&&row.date===date);if(existing){existing.done=value;existing.updatedAt=dateNow()}else state.data.recurrenceChecks.push({taskId:task.id,kind:storedKind,date,done:value,updatedAt:dateNow()})}else task.done=value;log(state.data,task,value?'completed':'reopened',String(1-value),String(value));}
+   else if(action==='toggle'&&typeof body.done==='boolean'){const value=body.done?1:0;if(task.isDaily||task.isWeekly||task.repeatInterval){const kind=task.isDaily?'daily':'weekly',storedKind=task.scheduleEpoch||kind,date=task.repeatInterval?intervalOccurrence(saudiDate(task.repeatSince??task.createdAt),saudiDate(),task.repeatInterval):recurrenceKey(kind,saudiDate());if(!date)return json({error:'invalid_occurrence'},400);const existing=state.data.recurrenceChecks.find(row=>row.taskId===task.id&&row.kind===storedKind&&row.date===date);if(existing){existing.done=value;existing.updatedAt=dateNow()}else state.data.recurrenceChecks.push({taskId:task.id,kind:storedKind,date,done:value,updatedAt:dateNow()})}else task.done=value;log(state.data,task,value?'completed':'reopened',String(1-value),String(value));}
    else if(action==='note'){task.isNote=body.note?1:0;}
    else if(action==='rename'){const previous=task.title;task.title=String(body.title||'').trim();log(state.data,task,'edited',previous,task.title);}
    else if(action==='schedule'){
-    const before=JSON.stringify({start:task.startDate,end:task.dueDate,daily:task.isDaily,weekly:task.isWeekly});const oldDaily=task.isDaily,oldWeekly=task.isWeekly;
-    task.startDate=body.startDate??null;const repeat=body.repeat;task.isDaily=repeat==='daily'?1:0;task.isWeekly=repeat==='weekly'?1:0;task.dueDate=task.isDaily?null:(body.dueDate??null);
-    const changed=oldDaily!==task.isDaily||oldWeekly!==task.isWeekly;if(task.isDaily||task.isWeekly){if(changed||task.repeatSince===null)task.repeatSince=dateNow();task.dailyAnchor??=task.isDaily?(task.repeatSince??task.createdAt):null;task.weeklyAnchor??=task.isWeekly?(task.repeatSince??task.createdAt):null;task.scheduleEpoch=changed?`${task.isDaily?'daily':'weekly'}:${task.repeatSince}`:(task.scheduleEpoch??(task.isDaily?'daily':'weekly'))}else{task.repeatSince=null;task.scheduleEpoch=null}
+    const before=JSON.stringify({start:task.startDate,end:task.dueDate,daily:task.isDaily,weekly:task.isWeekly});const oldDaily=task.isDaily,oldWeekly=task.isWeekly,oldInterval=task.repeatInterval??null;
+    task.startDate=body.startDate??null;const repeat=body.repeat;task.isDaily=repeat==='daily'?1:0;task.isWeekly=repeat==='weekly'?1:0;task.dueDate=body.dueDate??null;task.repeatInterval=body.repeatInterval??null;
+    const changed=oldDaily!==task.isDaily||oldWeekly!==task.isWeekly||oldInterval!==task.repeatInterval;if(task.isDaily||task.isWeekly||task.repeatInterval){if(changed||task.repeatSince===null)task.repeatSince=dateNow();task.dailyAnchor??=task.isDaily?(task.repeatSince??task.createdAt):null;task.weeklyAnchor??=task.isWeekly?(task.repeatSince??task.createdAt):null;task.scheduleEpoch=changed?`${task.repeatInterval?'interval':task.isDaily?'daily':'weekly'}:${task.repeatSince}`:(task.scheduleEpoch??(task.isDaily?'daily':'weekly'))}else{task.repeatSince=null;task.scheduleEpoch=null}
     if(changed)task.done=0;const after=JSON.stringify({start:task.startDate,end:task.dueDate,daily:task.isDaily,weekly:task.isWeekly,...(changed&&(task.isDaily||task.isWeekly)?{epoch:task.scheduleEpoch}:{})});log(state.data,task,'scheduled',before,after);
    }
    else if(action==='color'){task.color=body.color??null;}

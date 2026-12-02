@@ -23,3 +23,23 @@ export function recurrenceDates(kind:RecurrenceKind,start:string,today:string) {
  for(let i=0;i<span;i++){const date=addDays(start,i);if(i===0||weekStart(date)===date)result.push({date,key:weekStart(date),available:true})}
  return result;
 }
+
+/** Return the most recent monthly or fixed-day occurrence on or before a date. */
+export function intervalOccurrence(start:string,day:string,interval:'monthly'|number):string|null {
+ if(day<start)return null;
+ if(typeof interval==='number'){
+  if(!Number.isSafeInteger(interval)||interval<1)return null;
+  return addDays(start,Math.floor(dayDifference(start,day)/interval)*interval);
+ }
+ const [year,month,date]=start.split('-').map(Number);
+ const [endYear,endMonth]=day.split('-').map(Number);
+ let offset=(endYear-year)*12+endMonth-month;
+ const occurrence=(n:number)=>{
+  const target=new Date(Date.UTC(year,month-1+n,1));
+  const last=new Date(Date.UTC(target.getUTCFullYear(),target.getUTCMonth()+1,0)).getUTCDate();
+  target.setUTCDate(Math.min(date,last));
+  return target.toISOString().slice(0,10);
+ };
+ if(occurrence(offset)>day)offset--;
+ return occurrence(offset);
+}

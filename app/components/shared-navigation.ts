@@ -74,7 +74,7 @@ function selectedPill(root:HTMLElement){
 export function startSharedNavigation(root:HTMLElement,update:()=>void,options:MatchOptions={}):SharedNavigation{
  if(reducedMotion()||typeof root.animate!=='function'){options.cancelPrevious?.();update();return {finished:Promise.resolve(),cancel(){}}}
  const before=snapshot(root,options);
- const previousPill=options.mode!=='action'?selectedPill(root):null;
+ const previousPill=options.mode!=='action'&&!options.morphTitleId?selectedPill(root):null;
  options.cancelPrevious?.();
  // Stop only animations on matched nodes, not unrelated loading indicators.
  before.forEach(item=>item.node.getAnimations().forEach(a=>a.cancel()));
