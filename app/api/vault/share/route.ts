@@ -13,7 +13,7 @@ export async function POST(request:Request){
  if(!user||user.isGuest)return reply({error:'unauthorized'},401);
  if(!validPost(request))return reply({error:'invalid'},403);
  try{
-  const body=await request.json() as {action?:string;taskId?:unknown;token?:unknown;ownerId?:unknown;revision?:unknown;title?:unknown;done?:unknown;description?:unknown;note?:unknown;color?:unknown;startDate?:unknown;dueDate?:unknown;repeat?:unknown;repeatInterval?:unknown;createTitle?:unknown;createNote?:unknown;archive?:unknown;removeAttachment?:unknown};
+  const body=await request.json() as {action?:string;taskId?:unknown;token?:unknown;ownerId?:unknown;revision?:unknown;title?:unknown;done?:unknown;description?:unknown;note?:unknown;color?:unknown;startDate?:unknown;dueDate?:unknown;repeat?:unknown;repeatInterval?:unknown;createTitle?:unknown;createNote?:unknown;archive?:unknown;removeAttachment?:unknown;moveTo?:unknown};
   await env.DB!.prepare('CREATE TABLE IF NOT EXISTS encrypted_share_invites (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, task_id TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL, revoked_at INTEGER)').run();
   await env.DB!.prepare('CREATE TABLE IF NOT EXISTS encrypted_share_members (owner_id TEXT NOT NULL, task_id TEXT NOT NULL, user_id TEXT NOT NULL, joined_at INTEGER NOT NULL, PRIMARY KEY(owner_id,task_id,user_id))').run();
   if(body.action==='join'){
@@ -49,6 +49,22 @@ export async function POST(request:Request){
    while(cursor&&!ancestors.has(cursor.id)){ancestors.add(cursor.id);cursor=cursor.parentId?vault.tasks.find(row=>row.id===cursor?.parentId):undefined}
    const authorizedRoots=member.results.map(row=>row.task_id).filter(id=>ancestors.has(id));
    const before={title:task.title,done:task.done,note:task.isNote,color:task.color,start:task.startDate,end:task.dueDate,daily:task.isDaily,weekly:task.isWeekly,interval:task.repeatInterval??null,description:vault.details[task.id]?.description??''};
+   if(body.moveTo!==undefined){
+    if(!validId(body.moveTo)||!allowed.has(body.moveTo)||body.moveTo===task.id)return reply({error:'invalid_destination'},400);
+    const destination=vault.tasks.find(row=>row.id===body.moveTo&&row.deletedAt===null);
+    if(!destination||destination.isDaily||destination.isWeekly||destination.repeatInterval)return reply({error:'invalid_destination'},409);
+    let cursor:typeof destination|undefined=destination;
+    const visited=new Set<string>();
+    while(cursor&&!visited.has(cursor.id)){if(cursor.id===task.id)return reply({error:'invalid_destination'},409);visited.add(cursor.id);cursor=cursor.parentId?vault.tasks.find(row=>row.id===cursor?.parentId):undefined}
+    const destinationAncestors=new Set(visited);
+    const sharedRoots=authorizedRoots.filter(root=>destinationAncestors.has(root));
+    if(!sharedRoots.length)return reply({error:'invalid_destination'},409);
+    const before=task.parentId;task.parentId=destination.id;task.sortOrder=Date.now();if(!task.isNote)destination.done=0;
+    vault.activity.push({id:crypto.randomUUID(),taskId:task.id,actorName:(await actorName(user))||'مستخدم حصى',action:'moved',taskTitle:task.title,beforeValue:before,afterValue:destination.id,createdAt:Date.now()});
+    const marks=sharedRoots.map(()=>'?').join(',');
+    const saved=await env.DB!.prepare(`UPDATE server_encrypted_vaults SET ciphertext=?,revision=revision+1,updated_at=? WHERE user_id=? AND revision=? AND EXISTS(SELECT 1 FROM encrypted_share_members WHERE owner_id=? AND user_id=? AND task_id IN (${marks}))`).bind(JSON.stringify(encryptUserVault(body.ownerId,vault)),Date.now(),body.ownerId,body.revision,body.ownerId,user.userId,...sharedRoots).run();
+    return saved.meta.changes?reply({ok:true}):reply({error:'conflict'},409);
+   }
    if(validId(body.removeAttachment)){
     const detail=vault.details[task.id],index=detail?.attachments.findIndex(item=>item.id===body.removeAttachment)??-1;
     if(index<0)return reply({error:'not_found'},404);

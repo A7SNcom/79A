@@ -221,7 +221,7 @@ function compatibilityFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Res
     const response=await baseFetch('/api/vault/share',{cache:'no-store'});if(!response.ok)return response;
     const payload=await response.json() as {shares:Array<{ownerId:string;revision:number;tasks:VaultTask[]}>};
     const share=payload.shares.find(item=>item.tasks.some(row=>row.id===body.id));if(!share)return json({error:'not_found'},404);
-    const change=action==='rename'?{title:body.title}:action==='toggle'?{done:body.done}:action==='note'?{note:body.note}:action==='color'?{color:body.color}:action==='schedule'?{startDate:body.startDate,dueDate:body.dueDate,repeat:body.repeat,repeatInterval:body.repeatInterval??null}:action==='archive'?{archive:true}:null;
+    const change=action==='rename'?{title:body.title}:action==='toggle'?{done:body.done}:action==='note'?{note:body.note}:action==='color'?{color:body.color}:action==='schedule'?{startDate:body.startDate,dueDate:body.dueDate,repeat:body.repeat,repeatInterval:body.repeatInterval??null}:action==='archive'?{archive:true}:action==='move'?{moveTo:body.parentId}:null;
     if(!change)return json({error:'unsupported'},400);
     return baseFetch('/api/vault/share',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'update',ownerId:share.ownerId,revision:share.revision,taskId:body.id,...change})});
    }
