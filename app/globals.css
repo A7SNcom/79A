@@ -458,3 +458,5 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .recurrence-dialog{width:min(100%,352px);display:grid;gap:8px}.recurrence-dialog h2{margin:0 0 12px}.recurrence-option{padding:12px;text-align:right;background:var(--soft);color:var(--ink);border:1px solid var(--border)}.recurrence-option[aria-pressed=true]{border-color:var(--ink)}
 
 .recurrence-custom{display:grid;gap:12px;padding:8px 0}.recurrence-custom label{display:grid;gap:8px;font-size:13px}.recurrence-custom input{width:100%;padding:10px;border:1px solid var(--border);background:var(--surface);color:var(--ink)}
+.share-expiry{font-size:12px!important;margin:10px 0!important;text-align:center;color:var(--muted)}.share-expiry.expired{color:var(--error)}
+.calendar-viewport{padding:3px 4px;margin:0 -4px;box-sizing:border-box;overflow:hidden}.calendar-slide{box-sizing:border-box;padding:0 3px}.days-grid .day{box-sizing:border-box}

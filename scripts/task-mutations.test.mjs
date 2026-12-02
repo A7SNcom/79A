@@ -59,7 +59,7 @@ vm.runInNewContext(compile(history+'\nmodule.exports.openHistory=openHistory'),c
 const open=context.module.exports.openHistory('a');historyRequest.current++;historyView=null;
 fetches[6]({ok:true,json:async()=>({items:[{id:'late'}],hasMore:false})});await open;assert.equal(historyView,null);checks++;
 const copy=functionSource('copyShare');
-let share={url:'https://example.test/one',copied:false},clipboardResolve;const shareRequest={current:1};
+let share={url:'https://example.test/one',expiresAt:Date.now()+300_000,copied:false},clipboardResolve;const shareRequest={current:1};
 Object.assign(context,{share,shareRequest,navigator:{clipboard:{writeText:()=>new Promise(resolve=>clipboardResolve=resolve)}},setShare:fn=>share=typeof fn==='function'?fn(share):fn,setShareError(){}});
 vm.runInNewContext(compile(copy+'\nmodule.exports.copyShare=copyShare'),context);
 const copying=context.module.exports.copyShare();share=null;shareRequest.current++;clipboardResolve();await copying;assert.equal(share,null);checks++;
