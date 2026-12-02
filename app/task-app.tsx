@@ -23,7 +23,7 @@ import JournalDate from './components/journal-date';
 import JournalPage from './components/journal-page';
 import {dailyProgress,saudiDate} from './lib/recurrence';
 import {BackSwipeTracker} from './lib/touch-swipe';
-import {DndContext, DragOverlay, useDndContext, TouchSensor, MouseSensor, KeyboardSensor, useSensor, useSensors, closestCenter, pointerWithin, useDroppable, type CollisionDetection, type DragEndEvent} from '@dnd-kit/core';
+import {DndContext, DragOverlay, MeasuringStrategy, useDndContext, TouchSensor, MouseSensor, KeyboardSensor, useSensor, useSensors, closestCenter, pointerWithin, useDroppable, type CollisionDetection, type DragEndEvent} from '@dnd-kit/core';
 import {SortableContext, useSortable, rectSortingStrategy, sortableKeyboardCoordinates, arrayMove} from '@dnd-kit/sortable';
 import {initializeEncryptedVault,installEncryptedRuntime,deactivateEncryptedRuntime} from './lib/encrypted-runtime';
 import { Check, ChevronLeft, ChevronDown, Trash2, Archive, Pencil, X, House, Share2, History, Copy, CalendarDays, Palette, Flag, Link2, LogOut, FileText, ListChecks } from 'lucide-react';
@@ -59,11 +59,15 @@ const taskCollisionDetection:CollisionDetection=args=>{
  if(!args.pointerCoordinates){
   return closestCenter({...args,droppableContainers:args.droppableContainers.filter(target=>target.data.current?.group===source?.group)});
  }
- const hit=pointerWithin({...args,droppableContainers:eligible})[0];
+ // Scroll during a touch drag can leave dnd-kit with stale target rectangles.
+ // Measure the live elements so the drop follows their current screen position.
+ const liveRects=new Map(args.droppableRects);
+ for(const target of eligible){const node=target.node.current;if(node){const rect=node.getBoundingClientRect();liveRects.set(target.id,{top:rect.top,bottom:rect.bottom,left:rect.left,right:rect.right,width:rect.width,height:rect.height})}}
+ const hit=pointerWithin({...args,droppableContainers:eligible,droppableRects:liveRects})[0];
  if(!hit)return [];
  const target=eligible.find(container=>container.id===hit.id)?.data.current;
  if(target?.kind==='move')return target.parentId!==source?.parentId?[hit]:[];
- const rect=args.droppableRects.get(hit.id);
+ const rect=liveRects.get(hit.id);
  if(!rect||target?.kind!=='card')return [];
  const {x,y}=args.pointerCoordinates;
  const left=(x-rect.left)/rect.width<.5;
@@ -606,7 +610,7 @@ export default function TaskApp({invitationToken,initialHistory=false,isAuthenti
   if(navBusy.current&&sharedNavigation.current)void sharedNavigation.current.finished.then(back);else back();
  }
 
- return <DndContext sensors={sensors} collisionDetection={taskCollisionDetection} accessibility={{
+ return <DndContext sensors={sensors} collisionDetection={taskCollisionDetection} measuring={{droppable:{strategy:MeasuringStrategy.Always}}} accessibility={{
   screenReaderInstructions:{draggable:'اضغط مسافة لبدء الترتيب، ثم استخدم الأسهم واضغط مسافة للإفلات. اضغط Escape للإلغاء.'},
   announcements:{
    onDragStart:()=> 'بدأ تحريك المهمة',
